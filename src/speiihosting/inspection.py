@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .cloudflare import QuickTunnel
 from .config import Service
 from .process import alive
 from .storage import Store, read_json
@@ -19,6 +20,12 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
             )
         except (OSError, ValueError):
             pass
+    tunnel = infrastructure.get(QuickTunnel.worker_name(service.name), {})
+    if service.quick_tunnel and not service.full_domain:
+        connected = bool(tunnel.get("connected"))
+    public = bool(service.full_domain or service.quick_tunnel)
+    url = f"https://{service.full_domain}" if service.full_domain else tunnel.get("url")
+    listener = service.local_port or service.port
     site = store.site(service.name)
     routes = (
         [
@@ -26,7 +33,7 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
                 "path": service.api_prefix,
                 "strip_prefix": service.api_strip_prefix,
                 "backend": service.backend,
-                "public": bool(service.full_domain),
+                "public": public,
             }
         ]
         if service.backend
@@ -38,7 +45,7 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
                 "frontend": front.name,
                 "path": front.api_prefix,
                 "strip_prefix": front.api_strip_prefix,
-                "public": bool(front.full_domain),
+                "public": front.visibility in {"domain", "quick"},
                 "url": f"https://{front.full_domain}{front.api_prefix}"
                 if front.full_domain
                 else None,
@@ -50,10 +57,16 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         "name": service.name,
         "type": service.type,
         "source": str(service.source),
+        "source_exists": service.source.is_dir(),
         "env_file": str(store.env_file(service.name)),
         "env_file_present": store.env_file(service.name).is_file(),
         "port": service.port,
-        "url": f"https://{service.full_domain}" if service.full_domain else None,
+        "url": url,
+        "visibility": service.visibility,
+        "local_url": f"http://127.0.0.1:{listener}" if listener else None,
+        "framework": service.framework,
+        "external": service.external,
+        "rollback_available": (site / "previous").is_dir(),
         "desired_status": service.status,
         "status": state.get("status", "inactive" if service.status == "running" else "stopped"),
         "health": state.get(
@@ -61,6 +74,7 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         ),
         "pid": state.get("pid"),
         "restarts": state.get("restarts", 0),
+        "retry_in": state.get("retry_in", 0),
         "cpu_percent": state.get("cpu", 0),
         "memory_bytes": state.get("memory", 0),
         "isolation": service.isolation,
@@ -86,12 +100,17 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         "stages": {
             "process_started": state.get("status") == "running",
             "application_health": state.get("health", {}).get("status", "unknown"),
-            "connector_process_started": infrastructure.get("cloudflared", {}).get("status")
+            "connector_process_started": (
+                infrastructure.get("cloudflared", {}) if service.full_domain else tunnel
+            ).get("status")
             == "running"
-            if service.full_domain
+            if public
             else None,
-            "tunnel_connected": connected if service.full_domain else None,
-            "public_url_verified": service.public_verified if service.full_domain else None,
+            "tunnel_connected": connected if public else None,
+            "address_ready": (connected if service.full_domain else bool(tunnel.get("ready")))
+            if public
+            else None,
+            "public_url_verified": service.public_verified if public else None,
         },
         "disk_bytes": {
             name: tree_bytes(site / name) for name in ("live", "previous", "data", "environments")
@@ -99,5 +118,7 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         if disk
         else None,
         "recovery_pending": (site / "transaction.json").exists(),
-        "error": state.get("error") or None,
+        "error": state.get("error")
+        or (runtime.get("infrastructure_error") if service.proxied else None)
+        or None,
     }

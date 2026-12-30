@@ -126,7 +126,7 @@ def test_nginx_spa_backend_binding_and_websockets(store, tmp_path, strip_prefix)
     rendered = render_site(front, {"web": front, "api": back}, store)
     assert f"127.0.0.1:{store.settings().nginx_port};" in rendered
     assert "try_files $uri $uri/ /index.html" in rendered
-    assert "location /api/" in rendered
+    assert "location ^~ /api/" in rendered
     target = "http://speii_8000/" if strip_prefix else "http://speii_8000"
     assert f"proxy_pass {target};" in rendered
     assert "Upgrade $http_upgrade" in rendered

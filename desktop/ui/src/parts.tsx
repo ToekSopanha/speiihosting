@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "./api";
+import type { Tone } from "./status";
+
+export const Dot = ({ tone }: { tone: Tone }) => <span className={`dot ${tone}`} aria-hidden="true" />;
+
+export function Notice({ tone, children }: { tone: "bad" | "info"; children: ReactNode }) {
+  return (
+    <p className={`notice ${tone}`} role={tone === "bad" ? "alert" : "status"}>
+      {children}
+    </p>
+  );
+}
+
+/** Run something that can fail, showing the reason beside the button that started it. */
+export function useAction() {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      return true;
+    } catch (reason) {
+      setError((reason as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  return { error, busy, run, setError };
+}
+
+export function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return; // The address stays selectable.
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+  return (
+    <button type="button" onClick={copy} disabled={!text}>
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
+const EMPTY: Record<string, string> = {
+  app: "Nothing yet. Messages your project prints will appear here.",
+  build: "No build has run yet.",
+  tunnel: "No connection messages yet.",
+  visitors: "No visitors yet.",
+};
+
+export function Logs({ name, kind }: { name: string; kind: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const box = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+
+  useEffect(() => {
+    let live = true;
+    let timer = 0;
+    setText(null);
+    pinned.current = true;
+    const load = async () => {
+      try {
+        const next = (await api.logs(name, kind)).text;
+        if (live) setText(next);
+      } catch {
+        if (live) setText((old) => old ?? "");
+      }
+      if (live) timer = window.setTimeout(load, 1000);
+    };
+    void load();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [name, kind]);
+
+  // Follow new lines, unless the reader has scrolled up.
+  useEffect(() => {
+    if (pinned.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text]);
+
+  return (
+    <div className="log">
+      <pre
+        ref={box}
+        tabIndex={0}
+        onScroll={(event) => {
+          const view = event.currentTarget;
+          pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 24;
+        }}
+      >
+        {text === null ? "Loading…" : text || EMPTY[kind]}
+      </pre>
+      <Copy text={text ?? ""} label="Copy all" />
+    </div>
+  );
+}
+
+export function Confirm(props: {
+  title: string;
+  action: string;
+  children: ReactNode;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog ref={dialog} onClose={props.onClose} aria-labelledby="confirm-title">
+      <h2 id="confirm-title">{props.title}</h2>
+      {props.children}
+      <div className="row end">
+        <button type="button" onClick={() => dialog.current?.close()}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => {
+            props.onConfirm();
+            dialog.current?.close();
+          }}
+        >
+          {props.action}
+        </button>
+      </div>
+    </dialog>
+  );
+}

@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- Desktop app for Windows (`desktop/`). Choose or drop a project folder, follow the build, share the address, read logs, edit secret settings, update, go back to the previous version and remove projects without a console. The installer includes Python, Nginx and cloudflared. Projects stay online after the window is closed.
+- New logo: pixel-art mustard greens (ស្ពៃ, *spei*), used for the app, the installer and the control panel.
+- New README with an introduction, a recording of the app and animated pixel art (`assets/draw.py`).
+- `speiihos app` opens the same control panel in a browser. It listens on this computer only and needs a random key that changes each time.
+- Sites work without a domain. `speiihos host-front --quick` (or `host-dynamic`) gives a site a free temporary `trycloudflare.com` address and `--local` keeps it on this computer. `speiihos share NAME` changes this later. Cloudflare can need 10 minutes or more to publish a free address, and the address changes when hosting restarts. Repeat `share NAME --quick` to get a different one.
+- `max_upload_mb` setting (default 100 MB). Uploads were limited to 10 MB before.
+- Per-site visitor logs, and the time of each supervisor log line.
+- Optional abuse monitoring. Set `report_url` (or `DEFAULT_REPORT_URL` in `reporting.py` before building) and the app reports the **public** addresses of sites people put online to a small relay you run, which forwards them to your Telegram (`telegram-relay/`). It reports public sites only — never private "only this computer" sites, files, secret settings, or the user's IP address — and the app tells users this in plain words. Off by default.
+
+### Changed
+- A frontend or dynamic site without `--subdomain` now gets a free address instead of stopping with an error.
+- Services have no memory limit unless you set one. The old default stopped apps above 512 MB again and again. Records that still hold the old default are upgraded.
+- A crashing service is retried forever, with pauses that grow to 5 minutes. Before, it stayed offline after about 30 seconds of failures.
+- Builds no longer block other projects. `stop`, `start` and `deploy` for one project work while another one builds.
+- The supervisor uses less than half the idle CPU and about half the memory.
+- `--json` works for `start`, `stop` and `restart`.
+
+### Fixed
+- An unbuilt frontend project is no longer published as source code. Private files such as `.env`, keys and service-account files are never copied to a public site.
+- The first `host-front` runs the build command.
+- API routes such as `/api/uploads/photo.png` are no longer answered as missing static files.
+- Changes to a site or an API link are reported as done only once Nginx really serves them.
+- `/.well-known/` is reachable, as domain verification needs it.
+- Apps receive the real visitor address behind Cloudflare instead of `127.0.0.1`.
+
 ## [0.3.8]
 
 ### Added

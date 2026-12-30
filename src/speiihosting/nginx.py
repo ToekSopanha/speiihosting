@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import mimetypes
 import subprocess
+import time
+import uuid
 from pathlib import Path
+
+import httpx
 
 from .config import Service, SpeiiError
 from .storage import Store, atomic_write
+from .system import quiet
+
+PROBE_PATH = "/.well-known/speiihosting"
 
 
 def quote(path: Path) -> str:
@@ -17,10 +24,13 @@ def quote(path: Path) -> str:
 
 def proxy(port: int, prefix: str = "/", strip: bool = False, streaming: bool = False) -> str:
     target = f"http://speii_{port}" + ("/" if strip else "")
-    return f"""    location {prefix} {{
+    # ^~ keeps the static-asset patterns below from capturing API files such as
+    # /api/uploads/avatar-1700000000.png and answering 404 from the web root.
+    modifier = "" if prefix == "/" else "^~ "
+    return f"""    location {modifier}{prefix} {{
         proxy_pass {target};
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $speii_scheme;
@@ -37,11 +47,23 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
     settings = store.settings()
     live = store.site(service.name) / "live"
     headers = "        add_header X-Content-Type-Options nosniff always;\n        add_header Referrer-Policy same-origin always;\n"
+    listeners = []
+    if service.full_domain:
+        listeners.append(f"    listen 127.0.0.1:{settings.nginx_port};")
+    if service.local_port:
+        listeners.append(f"    listen 127.0.0.1:{service.local_port};")
     text = f"""server {{
-    listen 127.0.0.1:{settings.nginx_port};
-    server_name {service.full_domain};
-    location ~ (^|/)\\. {{ deny all; }}
+{chr(10).join(listeners)}
+    server_name {service.full_domain or "_"};
+    access_log {quote(store.home / "logs" / (service.name + ".access.log"))} combined;
+    location ~ (^|/)\\.(?!well-known(/|$)) {{ deny all; }}
 """
+    if service.local_port:
+        # Proves that a public address really reaches this service.
+        text += (
+            f"    location = {PROBE_PATH} {{ access_log off; default_type text/plain; "
+            f'return 200 "{service.name}"; }}\n'
+        )
     if service.backend:
         backend = services.get(service.backend)
         if backend is None or backend.type != "backend" or not backend.port:
@@ -56,10 +78,12 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
                 streaming=backend.streaming,
             )
         else:
-            text += f"    location {prefix} {{ return 503; }}\n"
+            text += f"    location = {prefix} {{ return 503; }}\n"
+            text += f"    location ^~ {prefix}/ {{ return 503; }}\n"
     if service.type == "frontend":
         text += f"""    root {quote(live)};
     index index.html;
+    location ^~ /.well-known/ {{ try_files $uri =404; }}
     location / {{ try_files $uri $uri/ /index.html; add_header Cache-Control "no-cache";
 {headers}    }}
     location ~* "[.-][a-f0-9]{{8,64}}\\.(js|css|png|jpg|jpeg|gif|svg|woff2?|ico)$" {{
@@ -101,7 +125,7 @@ class Nginx:
             raise SpeiiError("Nginx is missing. Run speiihos doctor --install.")
         return [binary, "-p", self.root.as_posix() + "/", "-c", str(self.conf), *arguments]
 
-    def main_config(self, services: dict[str, Service] | None = None) -> str:
+    def main_config(self, services: dict[str, Service] | None = None, revision: str = "") -> str:
         # nginx resolves relative paths (including its startup error log) against
         # the prefix root set by -p.  Create every directory nginx may write into
         # so it can open its startup log even before parsing the config file.
@@ -146,7 +170,12 @@ http {{
     default_type application/octet-stream;
     server_tokens off;
     sendfile on;
-    client_max_body_size 10m;
+    client_max_body_size {self.store.settings().max_upload_mb}m;
+    # Never leak the loopback port or scheme in a redirect.
+    absolute_redirect off;
+    # cloudflared is the only loopback client; recover the visitor address it reports.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header CF-Connecting-IP;
     client_body_timeout 15s;
     client_header_timeout 15s;
     keepalive_timeout 30s;
@@ -165,7 +194,10 @@ http {{
     gzip_types text/css application/javascript application/json image/svg+xml;
     map $http_upgrade $speii_connection {{ default upgrade; '' ''; }}
     map $http_x_forwarded_proto $speii_scheme {{ default $scheme; https https; }}
-    server {{ listen 127.0.0.1:{self.store.settings().nginx_port} default_server; server_name _; return 404; }}
+    server {{ listen 127.0.0.1:{self.store.settings().nginx_port} default_server; server_name _;
+        location = {PROBE_PATH} {{ access_log off; default_type text/plain; return 200 "{revision}"; }}
+        location / {{ return 404; }}
+    }}
 {upstreams}
     include {quote(self.sites / "*.conf")};
 }}
@@ -173,33 +205,56 @@ http {{
 
     def signal(self, action: str) -> None:
         result = subprocess.run(
-            self.command("-s", action), capture_output=True, text=True, timeout=15
+            self.command("-s", action), capture_output=True, text=True, timeout=15, **quiet()
         )
         if result.returncode:
             raise SpeiiError(f"Nginx {action} failed: {result.stderr.strip()}")
+
+    def wait_serving(self, revision: str, timeout: float = 5) -> None:
+        """Return once only the new configuration answers.
+
+        A reload is asynchronous: Nginx lets old and new workers accept requests side by
+        side for about 100 ms, so one matching answer is not enough.
+        """
+        url = f"http://127.0.0.1:{self.store.settings().nginx_port}{PROBE_PATH}"
+        deadline = time.monotonic() + timeout
+        since = None
+        while time.monotonic() < deadline:
+            try:
+                current = httpx.get(url, timeout=1, trust_env=False).text == revision
+            except httpx.HTTPError:
+                current = False
+            since = (since or time.monotonic()) if current else None
+            if since and time.monotonic() - since > 0.25:
+                return
+            time.sleep(0.03)
 
     def apply(self, services: dict[str, Service]) -> None:
         """Restore the entire managed configuration if validation or reload fails."""
         old = {p: p.read_bytes() for p in [self.conf, *self.sites.iterdir()] if p.is_file()}
         try:
-            atomic_write(self.conf, self.main_config(services))
+            revision = uuid.uuid4().hex
+            atomic_write(self.conf, self.main_config(services, revision))
             for path in self.sites.iterdir():
                 if path.suffix in {".conf", ".disabled"}:
                     path.unlink()
             for service in services.values():
-                if service.full_domain:
+                if service.proxied:
                     suffix = ".conf" if service.status == "running" else ".conf.disabled"
                     atomic_write(
                         self.sites / (service.name + suffix),
                         render_site(service, services, self.store),
                     )
-            result = subprocess.run(self.command("-t"), capture_output=True, text=True, timeout=15)
+            result = subprocess.run(
+                self.command("-t"), capture_output=True, text=True, timeout=15, **quiet()
+            )
             if result.returncode:
                 raise SpeiiError(f"Nginx rejected the configuration: {result.stderr.strip()}")
             from .process import alive
 
             if alive(self.store, "nginx"):
                 self.signal("reload")
+                self.wait_serving(revision)
         except Exception:
             for path in [self.conf, *self.sites.iterdir()]:
                 if path.is_file():

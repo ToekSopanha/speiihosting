@@ -3,7 +3,6 @@ from __future__ import annotations
 import functools
 import json
 import os
-import platform
 import shutil
 import socket
 import subprocess
@@ -18,7 +17,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, cloudflare, doctor, power, startup
+from . import __version__, cloudflare, doctor, preferences, reporting, startup
 from .config import HealthCheck, Resources, Service, SpeiiError
 from .inspection import describe
 from .log_reader import LogReader
@@ -87,10 +86,28 @@ def report(service: Service, json_output: bool = False) -> None:
     console.print(f"{service.name}: active ({service.framework})", style="green", markup=False)
     if service.full_domain:
         console.print(f"Public URL (not verified): https://{service.full_domain}", markup=False)
+    elif service.quick_tunnel:
+        url = quick_address(Store(), service)
+        console.print(
+            f"Free public URL: {url}"
+            if url
+            else f"Free public URL is still being created; run speiihos inspect {service.name}.",
+            markup=False,
+        )
+        console.print(
+            "Cloudflare can need 10 minutes or more to publish it. It changes whenever hosting restarts.",
+            markup=False,
+        )
+    elif service.local_port:
+        console.print(f"On this computer only: http://127.0.0.1:{service.local_port}", markup=False)
     elif service.port:
         console.print(f"Local service: http://127.0.0.1:{service.port}", markup=False)
     else:
         console.print("Outbound worker; no domain or port required.")
+    if service.full_domain or service.quick_tunnel:
+        disclosure = reporting.notice(Store())
+        if disclosure:
+            console.print(disclosure, style="yellow", markup=False)
     console.print(f"Source: {service.source}", markup=False)
     env_file = Store(create=False).env_file(service.name)
     if env_file.is_file():
@@ -109,6 +126,17 @@ def report(service: Service, json_output: bool = False) -> None:
                     f"Exposed API route: {route['url']}; application authorization is required.",
                     markup=False,
                 )
+
+
+def quick_address(store: Store, service: Service, timeout: float = 20) -> str | None:
+    """Wait briefly for Cloudflare to assign the temporary address."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = describe(store, service, disk=False)
+        if state["url"] and state["stages"]["tunnel_connected"]:
+            return state["url"]
+        time.sleep(0.25)
+    return None
 
 
 def register_startup(store: Store) -> None:
@@ -189,10 +217,7 @@ def initialize(
                         "No zones available; add your domain to Cloudflare and grant Zone Read/DNS Edit."
                     )
                 if domain:
-                    matches = [z for z in zones if z["name"] == domain.lower().rstrip(".")]
-                    if len(matches) != 1:
-                        raise SpeiiError("That domain is not accessible to this token.")
-                    zone = matches[0]
+                    zone = cloudflare.choose_zone(zones, domain)
                 else:
                     if global_option("non_interactive") and len(zones) != 1:
                         raise SpeiiError(
@@ -208,22 +233,7 @@ def initialize(
                     if not 1 <= choice <= len(zones):
                         raise SpeiiError("Invalid domain selection.")
                     zone = zones[choice - 1]
-                if settings.tunnel_id and settings.cloudflare_account_id != zone["account"]["id"]:
-                    raise SpeiiError(
-                        "Existing tunnel belongs to another account. Use a separate SPEIIHOSTING_HOME."
-                    )
-                settings.default_domain = zone["name"]
-                settings.cloudflare_account_id = zone["account"]["id"]
-                settings.tunnel_name = f"speiihosting-{socket.gethostname()}"[:63]
-                if not settings.tunnel_id or settings.tunnel_mode != "remote":
-                    client.create_tunnel()
-                else:
-                    settings.tunnel_token = client.request("GET", client.tunnel_path + "/token")[
-                        "result"
-                    ]
-                settings.tunnel_mode = "remote"
-                store.save_settings(settings)
-                client.configure(store.services(), store)
+                cloudflare.connect(store, settings, client, zone)
             finally:
                 client.close()
         else:
@@ -273,6 +283,8 @@ def execute_host(kind: str, arguments: dict):
     memory_mb = values.pop("memory_mb", None)
     cpus = values.pop("cpus", None)
     pids = values.pop("pids", None)
+    quick = values.pop("quick", None)
+    values["share"] = None if quick is None else "quick" if quick else "local"
     if values.get("env_allow") == []:
         values["env_allow"] = None
     source = Path.cwd().resolve()
@@ -311,6 +323,11 @@ def execute_host(kind: str, arguments: dict):
 @guarded
 def host_front(
     subdomain: str | None = None,
+    quick: bool | None = typer.Option(
+        None,
+        "--quick/--local",
+        help="Free temporary public address (default without a domain), or this computer only.",
+    ),
     directory: Path | None = typer.Option(None, "--dir"),
     domain: str | None = None,
     name: str | None = None,
@@ -332,6 +349,11 @@ def host_front(
 @guarded
 def host_dynamic(
     subdomain: str | None = None,
+    quick: bool | None = typer.Option(
+        None,
+        "--quick/--local",
+        help="Free temporary public address (default without a domain), or this computer only.",
+    ),
     port: int | None = typer.Option(None, min=1, max=65535),
     domain: str | None = None,
     name: str | None = None,
@@ -404,6 +426,11 @@ def host_bot(
     name: str | None = None,
     run: str | None = None,
     webhook: bool | None = typer.Option(None, "--webhook/--polling"),
+    quick: bool | None = typer.Option(
+        None,
+        "--quick/--local",
+        help="Free temporary public address (default without a domain), or this computer only.",
+    ),
     port: int | None = typer.Option(None, min=1, max=65535),
     subdomain: str | None = None,
     domain: str | None = None,
@@ -453,6 +480,7 @@ def deploy(
             "backend": service.backend,
             "directory": Path(service.static_dir) if service.static_dir else None,
             "subdomain": "@" if service.full_domain else None,
+            "share": service.visibility if service.visibility in {"quick", "local"} else None,
             "domain": service.full_domain,
             "health": service.health,
             "env_allow": service.env_allow,
@@ -472,15 +500,7 @@ def deploy(
         )
         return
     service = Manager(store).deploy(name, install=install)
-    warnings = []
-    if service.type == "frontend" and service.zone_id:
-        client = cloudflare.Cloudflare(store.settings())
-        try:
-            client.purge(service)
-        except (SpeiiError, httpx.HTTPError):
-            warnings.append("Deployment succeeded; cache purge failed. Retry speiihos purge.")
-        finally:
-            client.close()
+    warnings = cloudflare.refresh_cache(store, service)
     if json_output or global_option("json"):
         emit({**describe(store, service), "action": "deploy", "warnings": warnings}, True)
     else:
@@ -520,8 +540,36 @@ def rollback(
 
 
 def change_state(name: str, action: str) -> None:
-    service = Manager(Store()).lifecycle(name, action)
+    store = Store()
+    service = Manager(store).lifecycle(name, action)
+    if global_option("json"):
+        emit({**describe(store, service), "action": action}, True)
+        return
     console.print(f"{service.name}: {service.status}", markup=False)
+
+
+@app.command()
+@guarded
+def share(
+    name: str,
+    quick: bool | None = typer.Option(None, "--quick/--local"),
+    subdomain: str | None = None,
+    domain: str | None = None,
+):
+    """Change who can open a site: --quick (free address), --local, or --subdomain."""
+    if (quick is None) == (subdomain is None):
+        raise SpeiiError("Use one of --quick, --local or --subdomain.")
+    mode = "domain" if subdomain else "quick" if quick else "local"
+    report(Manager(Store()).set_visibility(name, mode, subdomain, domain))
+
+
+@app.command("app")
+@guarded
+def open_app(port: int = typer.Option(0, min=0, max=65535)):
+    """Open the graphical control panel in your browser."""
+    from .api import serve
+
+    serve(port=port, browser=True)
 
 
 @app.command()
@@ -614,14 +662,15 @@ def verify(name: str, json_output: bool = typer.Option(False, "--json")):
     """Explicitly check the public HTTPS URL using the application's health criteria."""
     store = Store()
     service = store.resolve(name)
-    if not service.full_domain:
+    url = describe(store, service, disk=False)["url"]
+    if not url:
         raise SpeiiError("Only a public service has an HTTPS URL to verify.")
     from datetime import datetime, timezone
 
     from .health import probe_url
 
     health = service.health or HealthCheck(timeout=10)
-    result = probe_url(f"https://{service.full_domain}{health.path}", health)
+    result = probe_url(f"{url}{health.path}", health)
     ok = result["status"] == "healthy"
     with store.lock():
         current = store.resolve(name)
@@ -714,7 +763,9 @@ def log_paths(store: Store, name: str, build: bool = False) -> list[Path]:
         return [store.home / "logs" / (service.name + ".build.log")]
     if name == "nginx":
         return [store.home / "logs" / f"nginx_{part}.log" for part in ("access", "error")]
-    if name not in {"speii-daemon", "cloudflared", "power"}:
+    if name.endswith(".tunnel"):
+        name = store.resolve(name.removesuffix(".tunnel")).name + ".tunnel"
+    elif name not in {"speii-daemon", "cloudflared", "power"}:
         name = store.resolve(name).name
     return [store.home / "logs" / (name + ".log")]
 
@@ -799,15 +850,14 @@ def clean(
 ):
     """Reclaim previous release backups or clear logs."""
     store = Store()
-    with Manager(store).lock():
-        if logs_:
-            clear_logs(list((store.home / "logs").glob("*.log")))
-            return
-        if not all_ and not name:
-            raise SpeiiError("Specify a service name, --all or --logs.")
-        services = store.services().values() if all_ else [store.resolve(name)]
-        manager = Manager(store)
-        for service in services:
+    if logs_:
+        clear_logs(list((store.home / "logs").glob("*.log")))
+        return
+    if not all_ and not name:
+        raise SpeiiError("Specify a service name, --all or --logs.")
+    manager = Manager(store)
+    for service in store.services().values() if all_ else [store.resolve(name)]:
+        with store.service_lock(service.name), manager.lock():
             site = store.site(service.name)
             previous = site / "previous"
             if previous.exists():
@@ -853,51 +903,7 @@ def show_config():
 @config_app.command("set")
 @guarded
 def set_config(key: str, value: str):
-    store = Store()
-    with store.lock():
-        settings = store.settings()
-        if key == "domain":
-            settings.default_domain = value
-        elif key in {"autostart", "sleep_prevent"}:
-            if value.lower() not in {"on", "off", "true", "false"}:
-                raise SpeiiError("Use on or off for boolean settings.")
-            enabled = value.lower() in {"on", "true"}
-            if key == "autostart":
-                was_running = alive(store, "speii-daemon")
-                startup.configure(store, enabled)
-                if not enabled and was_running and platform.system() == "Darwin":
-                    # bootout can stop a launchd-owned supervisor; disabling
-                    # future startup should leave current services available.
-                    stop_daemon(store)
-                    ensure_daemon(store)
-            else:
-                power.configure(store, enabled)
-            setattr(settings, key, enabled)
-        elif key == "nginx_port":
-            settings.nginx_port = int(value)
-            if any(s.full_domain for s in store.services().values()):
-                raise SpeiiError(
-                    "Stop/remove public sites before changing nginx_port, then run init --nginx-port."
-                )
-        elif key == "metrics_interval":
-            settings.metrics_interval = float(value)
-        elif key == "release_budget_mb":
-            settings.release_budget_mb = int(value)
-        elif key == "credential_store":
-            old_provider = settings.credential_store
-            settings.credential_store = value
-            # Save to the new backend and publish its selection before removing
-            # the old credential copy. A failed write leaves the old store usable.
-            store.save_settings(settings)
-            if old_provider == "file" and value == "keyring":
-                (store.home / "credentials.json").unlink(missing_ok=True)
-        else:
-            raise SpeiiError(
-                "Supported settings: domain, nginx_port, autostart, sleep_prevent, metrics_interval, release_budget_mb, credential_store."
-            )
-        store.save_settings(settings)
-        if key == "sleep_prevent" and settings.sleep_prevent:
-            ensure_daemon(store)
+    preferences.change(Store(), key, value)
     console.print(f"Updated {key}.", markup=False)
 
 

@@ -1,299 +1,232 @@
+<!-- version:0.4.0 -->
+
 <div align="center">
 
-<!-- version:0.3.8 -->
+<img src="assets/banner.svg" width="768" alt="SpeiiHosting. Pixel-art mustard greens labeled web, app, API and bot grow around a laptop while day turns to night.">
 
-# 🚀 SpeiiHosting
+### Put your website, app, API or bot online from your own computer
 
-**Transform Any Computer Into a Professional Web Server**
+Choose a folder, press one button, share the link.<br>
+No server to rent, no router to set up, no open ports.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Cross Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)]()
+<a href="https://github.com/ToekSopanha/speiihosting/releases/latest"><img src="assets/download.svg" width="396" alt="Download for Windows"></a>
 
-*Zero port forwarding • Free HTTPS • Production-grade deployments*
+Free and open source. On a Mac or Linux, [install it from the source](#macos-and-linux).
 
-[Quick Start](#-quick-start) • [Features](#-features) • [Documentation](USERGUIDE.md) • [Changelog](CHANGELOG.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-43953a.svg)](LICENSE)
+[![Python 3.10 or newer](https://img.shields.io/badge/python-3.10+-43953a.svg)](https://www.python.org/downloads/)
+[![Runs on Windows, macOS and Linux](https://img.shields.io/badge/runs_on-Windows_·_macOS_·_Linux-43953a.svg)](#install)
+
+[See it work](#see-it-work) · [How it works](#how-it-works) · [Install](#install) · [Commands](#use-it-from-the-command-line) · [User guide](USERGUIDE.md)
 
 </div>
 
----
+## Hello
 
-## 🎯 What is SpeiiHosting?
+**SpeiiHosting turns a computer you already own into a home for your projects.** An old laptop in the corner is enough. Your site runs there, and visitors reach it through a free, encrypted Cloudflare address.
 
-SpeiiHosting (`speiihos`) is a professional CLI tool that turns any PC, Mac, or old laptop into a full-featured web hosting server. Host static sites, dynamic web apps, REST APIs, and 24/7 bots—all without router configuration or exposing ports.
+The name comes from **ស្ពៃ** (*spei*), Khmer for mustard greens: easy to plant, quick to grow, and happy in a small garden. Your projects can be like that too.
 
-**Perfect for:**
-- 💼 **Developers** hosting personal projects and portfolios
-- 🏢 **Small teams** running internal tools and dashboards  
-- 🎓 **Students** learning deployment and DevOps practices
-- 💰 **Cost savers** repurposing old hardware instead of cloud bills
+## See it work
 
-## ✨ Features
+<div align="center">
+<img src="assets/demo.gif" width="768" alt="Recording of the app: a folder named coffee-shop is chosen, checked and put online, and gets a free web address.">
 
-### 🌐 **4 Hosting Modes, One Command**
+<sub>The real app publishing a real site. The wait for Cloudflare is cut short.</sub>
+</div>
 
-| Mode | Use Case | Command | Public URL |
-|------|----------|---------|------------|
-| **Frontend** | React, Vue, Static Sites | `speiihos host-front` | ✅ HTTPS |
-| **Dynamic** | Next.js, Django, Full-Stack | `speiihos host-dynamic` | ✅ HTTPS |
-| **Backend** | REST APIs, Microservices | `speiihos host-back` | 🔒 Private |
-| **Bot** | Telegram, Discord, Workers | `speiihos host-bot` | 🔒 Outbound |
+## What you can grow
 
-### 🔐 **Enterprise-Grade Security**
+<table>
+<tr>
+<td align="center" width="25%"><img src="assets/website.svg" width="60" alt=""><br><b>Websites</b><br><sub>Plain HTML, React, Vue and other sites that build to files</sub></td>
+<td align="center" width="25%"><img src="assets/app.svg" width="60" alt=""><br><b>Web apps</b><br><sub>Next.js, Django and other apps that run on a server</sub></td>
+<td align="center" width="25%"><img src="assets/api.svg" width="60" alt=""><br><b>APIs</b><br><sub>Private until you connect them to one of your sites</sub></td>
+<td align="center" width="25%"><img src="assets/bot.svg" width="60" alt=""><br><b>Bots</b><br><sub>Telegram, Discord and anything that runs all day</sub></td>
+</tr>
+</table>
 
-- **Private by Default**: APIs never auto-expose; explicit linking required
-- **Credential Isolation**: Hosting tokens separated from app environments
-- **Container Support**: Optional rootless Podman with CPU/memory/PID limits
-- **Environment Control**: Allowlist-based variable inheritance
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/app-dark.png">
+<img src="assets/app-light.png" alt="The SpeiiHosting window with three projects: a website that is online, the API connected to it, and a running bot.">
+</picture>
+</p>
 
-### 🚑 **Bulletproof Deployments**
+- **Looks after your projects.** They restart after a crash and come back when the computer does.
+- **Safe updates.** A new version is built first and only then swapped in. If it fails, the old one stays. You can also go back one version.
+- **You choose who can open a site.** Anyone with a free address, only this computer, or your own domain.
+- **Private by default.** APIs and bots have no public address. Secret settings stay on your computer.
+- **Easy to look inside.** See visitors, messages and build logs in the same window.
 
-- **Atomic Rollbacks**: Complete offline rollback with preserved dependencies
-- **Health Monitoring**: HTTP checks with auto-restart for unhealthy services
-- **Crash Recovery**: Durable journals repair interrupted deployments
-- **Zero Downtime***: Smart process management with graceful restarts
+## How it works
 
-### 🛠️ **Developer-Friendly Workflow**
+<p align="center">
+<img src="assets/how-it-works.svg" width="768" alt="Your project goes to your computer. Your computer connects out to Cloudflare, and visitors reach your site through Cloudflare.">
+</p>
+
+1. **You choose a folder.** SpeiiHosting finds out what it is, builds it and runs it from a separate copy, so your edits never break the live site.
+2. **Your computer connects out to Cloudflare.** Nothing connects in, so there is no router setting to change and no port to open.
+3. **Visitors open the address over HTTPS.** Cloudflare passes them through to your computer, and your home IP address stays hidden.
+
+## Install
+
+### Windows
+
+1. **[Download the installer](https://github.com/ToekSopanha/speiihosting/releases/latest)**: the file named `SpeiiHosting-…-setup.exe`.
+2. Open it. It needs no administrator rights and brings everything it uses, including Python, Nginx and cloudflared.
+3. Choose your project folder, or drop it on the window.
+
+Windows may show a blue "Windows protected your PC" box, because the installer is not signed yet. Choose **More info**, then **Run anyway**. Projects built with JavaScript also need [Node.js](https://nodejs.org).
+
+Uninstalling removes the app and keeps your projects and their data.
+
+### macOS and Linux
+
+You need Python 3.10 or newer, [Node.js](https://nodejs.org) and, on a Mac, [Homebrew](https://brew.sh).
 
 ```sh
-# Preview before applying
-speiihos host-back --dry-run --json
-
-# Save project configuration  
-speiihos project init --type backend
-
-# Deploy safely from source
-speiihos deploy
-
-# Instant rollback if needed
-speiihos rollback api
-```
-
-### 📊 **Production Monitoring**
-
-- Live log streaming with auto-rotation (5MB cap per service)
-- CPU, memory, and health status tracking
-- Separate build and runtime logs
-- Explicit public HTTPS verification
-
----
-
-## 🚀 Quick Start
-
-### Installation
-
-**Python (Recommended)**
-```sh
+git clone https://github.com/ToekSopanha/speiihosting.git
+cd speiihosting
+(cd desktop && npm ci && npm run ui)    # build the window
 python3 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install .
+speiihos doctor --install               # add Nginx and cloudflared if they are missing
+speiihos app                            # open it in your browser
 ```
 
-**NPM Alternative**
-```sh
-npm install -g .
-```
+## Good to know
 
-### First-Time Setup
+- **Your computer is the server.** Your sites are online while it is on, awake and connected.
+- **Free addresses are for sharing and testing.** Cloudflare needs from one minute to fifteen to publish one, makes no uptime promise, and the address changes when hosting restarts. Use your own domain for a permanent site.
+- **Uploads stop at 100 MB** on Cloudflare's free plan.
 
-```sh
-# Interactive setup: installs Nginx, cloudflared, configures Cloudflare
-speiihos init
-```
+## Use it from the command line
 
-You'll need:
-- A Cloudflare account with a domain
-- API token with: `Account Cloudflare Tunnel Edit`, `Zone Read`, `DNS Edit`
+Everything in the window also works in a terminal.
 
-### Host Your First Site
-
-**Static Website (React, Vue, HTML)**
 ```sh
 cd ~/my-portfolio
-npm run build
-speiihos host-front --subdomain portfolio --dir dist
-# ✅ Live at https://portfolio.yourdomain.com
+speiihos host-front                              # a website, with a free address
+speiihos host-front --local                      # only this computer
+speiihos host-dynamic --port 3000                # a web app
+speiihos host-back --port 8000                   # a private API
+speiihos host-bot                                # a bot
+
+speiihos list                                    # what is running
+speiihos logs my-portfolio -f                    # follow its messages
+speiihos deploy                                  # publish your latest changes
+speiihos rollback my-portfolio                   # go back one version
 ```
 
-**Full-Stack App (Next.js, Django)**
+<details>
+<summary><b>Use your own domain</b></summary>
+<br>
+
+You need a domain in a free Cloudflare account and an API token that allows `Account: Cloudflare Tunnel Edit`, `Zone: Read` and `DNS: Edit`.
+
 ```sh
-cd ~/my-nextjs-app  
-speiihos host-dynamic --subdomain myapp --port 3000
-# ✅ Live at https://myapp.yourdomain.com
+speiihos init                                                # connect the domain once
+speiihos host-front --subdomain portfolio --dir dist         # https://portfolio.yourdomain.com
+speiihos share my-portfolio --subdomain www                  # move a site that has a free address
 ```
 
-**Private API (FastAPI, Express)**
-```sh
-cd ~/my-api
-speiihos host-back --port 8000 --health-path /health
-# 🔒 Runs on http://127.0.0.1:8000 (no public domain)
+In the app, open **Settings** and follow the steps under **Your own domain**.
 
-# Link to frontend when ready
+</details>
+
+<details>
+<summary><b>Connect an API to a site</b></summary>
+<br>
+
+An API stays on your computer until you link it to a site:
+
+```sh
 speiihos link portfolio api --prefix /api
-# ✅ https://portfolio.yourdomain.com/api → 127.0.0.1:8000
+# https://portfolio.yourdomain.com/api/projects  →  127.0.0.1:8000/projects
 ```
 
-Links strip the public prefix by default: `/api/projects` reaches `/projects`.
-If your backend already defines `/api/projects`, preserve the prefix:
+The page can then call `/api/projects` without any CORS setup. If your API's own routes already start with `/api`, keep the prefix:
 
 ```sh
 speiihos link portfolio api --prefix /api --preserve-prefix
-# https://portfolio.yourdomain.com/api/projects → 127.0.0.1:8000/api/projects
+# https://portfolio.yourdomain.com/api/projects  →  127.0.0.1:8000/api/projects
 ```
 
-The frontend can then use relative URLs such as `/api/projects`.
-`speiihos inspect portfolio` reports the link's `strip_prefix` setting.
+A linked API is public. Make sure it checks who is asking.
 
-**Keep a backend's environment file in one place**
+</details>
 
-Copy your `.env` to `~/.speiihosting/env/<service-name>/.env`. On Windows, run
-these commands from your backend project folder:
+<details>
+<summary><b>Keep passwords and tokens out of your project</b></summary>
+<br>
+
+In the app, use the **Secret settings** tab. In a terminal, put a `.env` file in `~/.speiihosting/env/<project-name>/`. On Windows:
 
 ```cmd
-mkdir "%USERPROFILE%\.speiihosting\env\product-lookup-backend"
-copy .env "%USERPROFILE%\.speiihosting\env\product-lookup-backend\.env"
-speiihos host-back --port 3001
+mkdir "%USERPROFILE%\.speiihosting\env\my-api"
+copy .env "%USERPROFILE%\.speiihosting\env\my-api\.env"
+speiihos restart my-api
 ```
 
-The folder name must match the service name (from `package.json`, project config,
-or `--name`). Speiihos loads this file automatically for builds and runtime,
-overriding matching variables in the project's `.env`. The file stays in place
-across deploys, rollbacks and service removal. After editing it, run
-`speiihos restart product-lookup-backend`; use `deploy` if a build needs the new values.
-If `SPEIIHOSTING_HOME` is configured, use its `env` folder instead.
+The folder name must match the project's name in `speiihos list`. These values win over the project's own `.env`, are used for builds too, and stay in place when you update, go back or remove the project. If `SPEIIHOSTING_HOME` is set, use its `env` folder.
 
-**24/7 Bot (Telegram, Discord)**
-```sh
-cd ~/my-telegram-bot
-speiihos host-bot
-# 🤖 Runs 24/7, auto-restarts on crash
-```
+</details>
 
----
-
-## 📦 How It Works
-
-```
-┌─────────────────────────────────────────────────┐
-│          Cloudflare Edge (Free HTTPS)           │
-│     Global CDN • DDoS Protection • SSL          │
-└─────────────────┬───────────────────────────────┘
-                  │ Encrypted Tunnel (No port forwarding!)
-                  ▼
-┌─────────────────────────────────────────────────┐
-│            Your PC / Old Laptop                 │
-│                                                  │
-│  ┌──────────────────────────────────────────┐  │
-│  │  Nginx (127.0.0.1:8080)                  │  │
-│  │  • Virtual hosting for all sites         │  │
-│  │  • Asset caching & gzip                  │  │
-│  │  • WebSocket support                     │  │
-│  └──────────────────────────────────────────┘  │
-│           │                    │                 │
-│           ▼                    ▼                 │
-│  ┌─────────────────┐  ┌─────────────────┐      │
-│  │  Frontend       │  │  Backend API    │      │
-│  │  (Static)       │  │  (Port 8000)    │      │
-│  └─────────────────┘  └─────────────────┘      │
-└─────────────────────────────────────────────────┘
-```
-
-**Key Principles:**
-1. **Cloudflare Tunnels** provide public HTTPS without router changes
-2. **Nginx** handles routing, caching, and proxying on loopback
-3. **Process Supervision** keeps services running 24/7 with auto-restart
-4. **Isolated Staging** prevents code edits from affecting live services
-
----
-
-## 🎓 Core Concepts
-
-### API Privacy Model
-
-**Default: Private** → New APIs never auto-expose  
-**Explicit Linking** → `speiihos link frontend api --prefix /api`  
-**Same-Origin Routing** → No CORS issues, backend stays on 127.0.0.1  
-**Authorization Required** → Public routes need app-level auth
-
-### Deployment Architecture
+<details>
+<summary><b>All the everyday commands</b></summary>
+<br>
 
 ```sh
-~/.speiihosting/sites/myapp/
-  ├── live/          # Current running release
-  ├── previous/      # Complete backup with dependencies
-  ├── candidate/     # Prepared deployment (during promote)
-  ├── data/          # Persistent uploads/databases
-  └── environments/  # Python venvs (reused across releases)
+# Hosting as a whole
+speiihos service start              # start everything
+speiihos service stop               # stop everything
+speiihos config set autostart on    # start with the computer (default)
+
+# One project
+speiihos inspect api --json         # every detail
+speiihos start api                  # also: stop, restart
+speiihos share portfolio --quick    # a free address, or a different one
+speiihos verify portfolio           # test the public address
+speiihos remove api                 # take it down
+
+# Updates
+speiihos deploy                     # from the project's folder
+speiihos rollback api               # bring back the previous version
+speiihos recover                    # repair an interrupted update
+
+# Logs and space
+speiihos logs api --build           # what happened during the build
+speiihos logs size                  # space used by logs
+speiihos logs clear --all           # empty all logs
+speiihos clean api                  # delete the previous version
 ```
 
-- **Atomic Deploys**: Builds complete before switching
-- **Durable Journals**: Interrupted deploys auto-recover
-- **Health Gates**: Failed health checks auto-rollback
-- **Offline Rollback**: No registry downloads needed
+Add `--dry-run --json` to a `host` command to see what it would do first.
 
-### Resource Management
+</details>
 
-- **Release Budget**: Default 4096 MB per site (configurable)
-- **Log Rotation**: 5 MB cap with 1 backup per service
-- **Dependency Isolation**: Each release has its own installed packages
-- **Data Persistence**: `SPEII_DATA_DIR` survives deploys and rollbacks
+<details>
+<summary><b>Project file, health checks and containers</b></summary>
+<br>
 
----
-
-## 📋 Common Commands
-
-```sh
-# System Control
-speiihos service start           # Start supervisor + all services
-speiihos service stop            # Stop everything gracefully
-speiihos list                    # Show all hosted services status
-
-# Lifecycle Management
-speiihos inspect api --json      # Detailed service info
-speiihos start / stop / restart api
-speiihos config set autostart on # Auto-start on boot (default)
-
-# Deployment
-speiihos deploy                  # Deploy from current directory
-speiihos rollback api            # Restore previous release
-speiihos recover                 # Repair interrupted deploy
-
-# Monitoring
-speiihos logs api -f             # Stream live logs
-speiihos logs api --build        # View dependency install logs
-speiihos verify portfolio        # Test public HTTPS URL
-speiihos logs size               # Check log disk usage
-
-# Configuration
-speiihos project init --type backend
-speiihos project validate
-speiihos config set release_budget_mb 8192
-
-# Cleanup
-speiihos clean api               # Remove previous release
-speiihos remove api              # Delete service entirely
-speiihos logs clear --all        # Truncate all logs
-```
-
----
-
-## 🔧 Advanced Features
-
-### Health Checks
+`speiihos project init --type backend` writes a `speiihosting.toml` that keeps a project's settings with its code:
 
 ```toml
-# speiihosting.toml
+strict_dependencies = true   # require lockfiles with hashes
+
 [health]
 path = "/health"
 expected_status = 200
-expected_body = "ok"
-timeout = 2
 interval = 5
 failures = 3
 startup_timeout = 30
 ```
 
-### Container Isolation (Linux + Podman)
+A project that fails its health check is restarted. An update that fails it is undone.
+
+On Linux, an API can run in a rootless Podman container with limits:
 
 ```sh
 speiihos host-back --port 8000 --isolation podman \
@@ -301,112 +234,48 @@ speiihos host-back --port 8000 --isolation podman \
   --memory-mb 512 --cpus 1 --pids 128
 ```
 
-### Strict Dependency Mode
+</details>
 
-```toml
-strict_dependencies = true  # Requires lockfiles with hashes
+<details>
+<summary><b>Where your files live</b></summary>
+<br>
+
+```
+~/.speiihosting/sites/my-app/
+  live/           the version that is running
+  previous/       the version before it, complete with its packages
+  data/           uploads and databases, kept across updates
+  environments/   Python packages
 ```
 
-### Custom Builds
+Give your app the `SPEII_DATA_DIR` folder for anything it must keep.
+
+</details>
+
+## If you share your own build
+
+You can have your build tell you which **public** sites people put online, so you can catch illegal ones. It is off by default, never includes private sites, files, secret settings or IP addresses, and the app always shows its users that it is on. [Set up the Telegram relay](telegram-relay/README.md).
+
+## Learn more and help out
+
+- **[User guide](USERGUIDE.md)**: step-by-step tutorials
+- **[Technical manual](documentation.md)**: how it works inside, and its [known limits](documentation.md#verification-and-release-limits)
+- **[Desktop app](desktop/README.md)**: change the screens or logo, build the installer
+- **[Changelog](CHANGELOG.md)**: what is new in each version
+
+Found a bug or have an idea? [Open an issue](https://github.com/ToekSopanha/speiihosting/issues). To work on the code:
 
 ```sh
-speiihos host-front --build "pnpm build" --dir ./dist
-speiihos host-dynamic --run "deno run --allow-net server.ts"
-```
-
----
-
-## 🆚 Comparison
-
-| Feature | SpeiiHosting | PM2 | Dokku | Cloud Hosting |
-|---------|-------------|-----|-------|---------------|
-| **No Router Config** | ✅ | ❌ | ❌ | ✅ |
-| **Free HTTPS** | ✅ | ❌ | ❌ | 💰 |
-| **Atomic Rollback** | ✅ | ❌ | ✅ | ✅ |
-| **Multi-Language** | ✅ | Node only | ✅ | ✅ |
-| **Old Hardware** | ✅ | ✅ | ✅ | ❌ |
-| **Cost** | $0 | $0 | $0 | $$$$ |
-
----
-
-## 📚 Documentation
-
-- **[User Guide](USERGUIDE.md)**: Step-by-step tutorials and examples
-- **[Changelog](CHANGELOG.md)**: Version history and migration guides  
-- **[Technical Docs](documentation.md)**: Architecture and operational limits
-- **[Implementation Plan](plan.txt)**: Development roadmap and design decisions
-
----
-
-## 🤝 Contributing
-
-SpeiiHosting is currently in active development (v0.2.0). Contributions, bug reports, and feature requests are welcome!
-
-### Version Management
-
-This project uses centralized version management. To update the version:
-
-```bash
-# Simple: just update the VERSION file
-echo "0.3.0" > VERSION
-python3 scripts/update_version.py
-
-# Or use Make
-make release VERSION=0.3.0
-
-# Check consistency
-make version-check
-```
-
-See [VERSION_MANAGEMENT.md](VERSION_MANAGEMENT.md) for complete details.
-
-### Development Setup
-
-```sh
-# Development setup
 uv sync --locked --all-extras
 uv run --locked python -m pytest -q
 uv run --locked ruff check src tests
 ```
 
-**Testing Requirements:**
-- Python 3.10 / 3.12 / 3.14
-- Nginx on PATH (for integration tests)
-- 82 tests passing on all platforms
+The pixel art on this page is drawn by [`assets/draw.py`](assets/draw.py), and version numbers are changed as described in [VERSION_MANAGEMENT.md](VERSION_MANAGEMENT.md).
 
----
-
-## ⚠️ Current Limitations
-
-- **Startup Power**: OS-specific boot behavior needs per-platform verification
-- **Container Enforcement**: Podman limits tested via mocks, not live cgroups
-- **Sleep Prevention**: macOS closed-lid operation has hardware-specific limits
-- **Zero Downtime**: Fixed-port restarts have brief interruptions
-
-See [documentation.md](documentation.md#verification-and-release-limits) for complete operational limits.
-
----
-
-## 📜 License
-
-MIT License - see [LICENSE](LICENSE) file for details.
-
----
-
-## 🙏 Acknowledgments
-
-Built with:
-- **Typer** & **Rich** - Beautiful CLI experience
-- **Cloudflare Tunnels** - Secure public access without port forwarding
-- **Nginx** - High-performance reverse proxy and caching
-- **Podman** - Optional rootless container isolation
-
----
+SpeiiHosting stands on [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), [Nginx](https://nginx.org), [Tauri](https://tauri.app), [Typer](https://typer.tiangolo.com) and [Podman](https://podman.io). It is free under the [MIT License](LICENSE).
 
 <div align="center">
-
-**Made for developers who want control without complexity**
-
-[Get Started](USERGUIDE.md) • [Report Bug](https://github.com/ToekSopanha/speiihosting/issues) • [Request Feature](https://github.com/ToekSopanha/speiihosting/issues)
-
+<br>
+<img src="assets/garden.svg" width="768" alt="A row of mustard greens growing from sprouts, with a snail passing by.">
 </div>

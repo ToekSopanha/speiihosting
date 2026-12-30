@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>SpeiiHosting</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f7f7f4; --ink: #1d2420; --soft: #66706a; --accent: #0f7b54; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #141816; --ink: #eef2ef; --soft: #98a39c; --accent: #46c08e; } }
+    body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 14px;
+      background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+    i { width: 26px; height: 26px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+      border-top-color: var(--accent); animation: turn 0.8s linear infinite; }
+    img { width: 96px; height: 96px; } h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.2; font-weight: 650; }
+    p { margin: 0; max-width: 56ch; text-align: center; color: var(--soft); overflow-wrap: anywhere; }
+    .failed i { display: none; } .failed p { color: var(--ink); user-select: text; }
+    @keyframes turn { to { transform: rotate(1turn); } }
+    @media (prefers-reduced-motion: reduce) { i { animation-duration: 3s; } }
+  </style>
+  <body>
+    <img src="icon.svg" alt="" />
+    <h1>SpeiiHosting</h1>
+    <i></i>
+    <p id="message">Starting…</p>
+    <script>
+      window.speiiFailed = (message) => {
+        document.body.className = "failed";
+        document.getElementById("message").textContent = message;
+      };
+    </script>
+  </body>
+</html>

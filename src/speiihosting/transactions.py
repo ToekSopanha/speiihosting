@@ -6,7 +6,7 @@ import shutil
 from enum import Enum
 from pathlib import Path
 
-from .config import Service, SpeiiError
+from .config import Service, SpeiiError, upgrade_service
 from .storage import Store, read_json, write_json
 
 
@@ -65,8 +65,11 @@ def recover(store: Store) -> list[str]:
             raise SpeiiError(f"Invalid deployment journal: {path}; restore it before recovery.")
         try:
             phase = Phase(raw["phase"])
-            service = Service.model_validate(raw["new_service"])
-            old = {k: Service.model_validate(value) for k, value in raw["old_services"].items()}
+            service = Service.model_validate(upgrade_service(raw["new_service"]))
+            old = {
+                k: Service.model_validate(upgrade_service(value))
+                for k, value in raw["old_services"].items()
+            }
             if any(type(raw.get(key)) is not bool for key in ("had_live", "had_previous")):
                 raise ValueError("missing release presence markers")
             if raw.get("previous_metadata") is not None:
@@ -130,7 +133,7 @@ def recover(store: Store) -> list[str]:
                 + 1
             )
         store.save_services(old)
-        if any(s.full_domain for s in [*old.values(), service]):
+        if any(s.proxied for s in [*old.values(), service]):
             Nginx(store).apply(old)
             if store.settings().tunnel_mode == "local":
                 from .cloudflare import configure_local

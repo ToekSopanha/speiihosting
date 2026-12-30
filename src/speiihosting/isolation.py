@@ -117,7 +117,7 @@ class PodmanRuntime:
             "--pids-limit",
             str(service.resources.pids),
             "--memory",
-            f"{service.resources.memory_mb}m",
+            f"{service.resources.memory_mb or 512}m",
             "--cpus",
             str(service.resources.cpus),
             "--log-driver=none",

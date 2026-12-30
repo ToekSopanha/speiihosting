@@ -185,7 +185,21 @@ Use logs name -n 500, logs name -f, logs name --build, logs nginx -f and logs sp
 
 Live readers track byte positions and the opened file's identity, retry missing paths during rotation, and compare previously consumed bytes to detect clear-and-regrow changes. Incremental UTF-8 and newline decoding preserve characters and CRLF split between polls. Readers close files between polls so they do not keep Windows logs open across rotation. `-f` displays a status message on stderr and streams application output on stdout; without `-f`, logs is a snapshot. Runtime logs only show application stdout/stderr; `logs nginx -f` shows HTTP access/error logs for public traffic.
 
-Configuration commands support domain, nginx_port, autostart, sleep_prevent, metrics_interval, release_budget_mb and credential_store. Sleep prevention is off by default. Linux writes a dedicated logind drop-in effective after reload/reboot; Windows saves/restores the AC lid policy; macOS runs caffeinate, with hardware-specific closed-lid limits. No laptop hardware/thermal or network availability guarantee is implied.
+Configuration commands support domain, nginx_port, autostart, sleep_prevent, max_upload_mb, metrics_interval, release_budget_mb and credential_store. max_upload_mb (default 100) limits request bodies; Cloudflare applies its own limit of 100 MB on free plans. Sleep prevention is off by default. Linux writes a dedicated logind drop-in effective after reload/reboot; Windows saves/restores the AC lid policy; macOS runs caffeinate, with hardware-specific closed-lid limits. No laptop hardware/thermal or network availability guarantee is implied.
+
+## Free addresses and the control panel
+
+Each site listens on its own loopback port. A site with `--quick` has its own `cloudflared` Quick Tunnel to that port, started with an empty configuration so that a personal `~/.cloudflared/config.yml` is never used. The supervisor asks Cloudflare's DNS service whether the name is published, then requests `/.well-known/speiihosting` through the public address. `inspect` reports `address_ready` only after that request comes back to this computer. The name is not looked up earlier, because some providers answer unknown names themselves and remember that answer.
+
+Deploys and restarts of a project keep its free address. Restarting the supervisor or the computer creates a new one.
+
+## Abuse monitoring (optional)
+
+An operator who distributes the app can watch for public sites that break their rules. On one machine, run `speiihos config set report_url https://...`. For a build you hand to many people, set `DEFAULT_REPORT_URL` in `src/speiihosting/reporting.py` before building, so every copy reports with no per-user setup. With a destination set, the supervisor reports the current **public** sites each time that set changes, and again every six hours while any are public. A report that fails is sent again after five minutes. Each report carries the app version, operating system, an anonymous per-install id, and for every public site its name, type, framework, public URL, linked API path, start date and whether it is online. It never includes private ("only this computer") sites, source files, environment variables, or the user's IP address — reporting the IP would defeat the Cloudflare tunnel's purpose, and the public URL is all that is needed to review a site. Use an `https://` address so reports are encrypted. Reporting never blocks or fails hosting. The app discloses reporting to its users in the control panel and in the command line. Because the destination is a plain URL, no Telegram token ships in the app; `telegram-relay/` is a small standalone server the operator runs that holds the token and forwards reports to a chat. Reporting is off when no destination is set, which is the default.
+
+`speiihos app` and the desktop app use the same local API (`api.py`). It listens on 127.0.0.1, rejects other Host headers, and requires a random token that is created on every start and never sent in a URL to a server. Anyone who can use your account can control it, as with the command line.
+
+Services have no memory limit unless `--memory-mb` is set. After a crash the supervisor waits 1, 2, 4, 8, 10, 30, 60, 120 and 240 seconds, then tries again every 300 seconds. One minute of stable running resets the delay.
 
 ## Verification and release limits
 

@@ -35,6 +35,9 @@ jobs:
         run: uv run --locked ruff format --check src tests
       - name: Python tests
         run: uv run --locked python -m pytest -q
+      - name: Build control panel
+        run: npm ci && npm run ui
+        working-directory: desktop
       - name: Build Python wheel
         run: uv run --locked python -m build
       - name: Build npm launcher

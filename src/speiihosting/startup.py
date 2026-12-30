@@ -11,6 +11,7 @@ from xml.sax.saxutils import escape
 
 from .config import SpeiiError
 from .storage import Store, atomic_write
+from .system import quiet
 
 LABEL = "io.speiihosting.daemon"
 
@@ -30,7 +31,9 @@ def installed() -> bool:
         return path.exists()
     if platform.system() == "Windows":
         return (
-            subprocess.run(["schtasks", "/Query", "/TN", LABEL], capture_output=True).returncode
+            subprocess.run(
+                ["schtasks", "/Query", "/TN", LABEL], capture_output=True, **quiet()
+            ).returncode
             == 0
         )
     return False
@@ -38,6 +41,11 @@ def installed() -> bool:
 
 def render(store: Store, system: str) -> bytes:
     python = str(Path(sys.executable).absolute())
+    if system == "Windows":
+        # python.exe would leave a console window open after every sign-in.
+        windowless = Path(python).with_name("pythonw.exe")
+        if windowless.is_file():
+            python = str(windowless)
     if system == "Darwin":
         return plistlib.dumps(
             {
@@ -107,7 +115,7 @@ def render(store: Store, system: str) -> bytes:
 
 
 def checked(command: list[str]) -> None:
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, **quiet())
     if result.returncode:
         raise SpeiiError(
             f"Autostart registration failed: {result.stderr.strip() or result.stdout.strip()}"

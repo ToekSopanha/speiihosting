@@ -1,3 +1,4 @@
+import random
 import socket
 
 import pytest
@@ -5,6 +6,12 @@ import pytest
 from speiihosting.config import Settings
 from speiihosting.process import stop_daemon
 from speiihosting.storage import Store
+
+
+@pytest.fixture(autouse=True)
+def private_ports(monkeypatch):
+    """Test runs started side by side must not pick the same first free port."""
+    monkeypatch.setattr("speiihosting.manager.LOCAL_PORTS", random.randrange(42000, 48000))
 
 
 @pytest.fixture
@@ -73,3 +80,40 @@ def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+@pytest.fixture
+def local_nginx(store):
+    """A real Nginx on a private port, or a skip where none is installed."""
+    import os
+    import shutil
+
+    binary = os.environ.get("SPEII_TEST_NGINX") or shutil.which("nginx")
+    if not binary or os.name == "nt":
+        pytest.skip("requires POSIX Nginx")
+    (store.home / "bin/nginx").symlink_to(binary)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    settings = store.settings()
+    settings.nginx_port = port
+    store.save_settings(settings)
+    return port
+
+
+@pytest.fixture
+def fake_cloudflared(store):
+    """Prints what cloudflared prints for a temporary address, without any network."""
+    import sys
+
+    connector = store.home / "bin/cloudflared"
+    connector.write_text(
+        f"#!{sys.executable}\nimport sys, time\n"
+        "print('INF Requesting new quick Tunnel on trycloudflare.com...', flush=True)\n"
+        "print('INF |  https://calm-river-test.trycloudflare.com  |', flush=True)\n"
+        "print('INF Registered tunnel connection connIndex=0', flush=True)\n"
+        "print('ARGS ' + ' '.join(sys.argv[1:]), flush=True)\n"
+        "time.sleep(600)\n"
+    )
+    connector.chmod(0o700)
+    return connector

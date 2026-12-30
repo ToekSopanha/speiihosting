@@ -1,0 +1,576 @@
+"""The local HTTP API and web page behind the graphical app.
+
+It listens on 127.0.0.1 only. Every API request needs a random token that is
+created at launch, and the Host header must be the loopback address, so neither
+another website nor a rebound DNS name can control hosting.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import mimetypes
+import re
+import secrets
+import shutil
+import sys
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import httpx
+import psutil
+from pydantic import ValidationError
+
+from . import __version__, cloudflare, preferences, reporting, startup
+from .config import SpeiiError
+from .detection import explain
+from .doctor import find_binary
+from .inspection import describe
+from .manager import Manager
+from .process import alive, ensure_daemon, stop_daemon
+from .storage import Store, atomic_write, read_json
+
+BODY_LIMIT = 1_000_000
+LOG_KINDS = {"app": "log", "build": "build.log", "tunnel": "tunnel.log", "visitors": "access.log"}
+STEPS = {
+    "prepare": "Copying and preparing your project",
+    "start": "Starting it and checking that it answers",
+    "address": "Getting your web address",
+}
+
+
+class Missing(SpeiiError):
+    """An unknown address in the local API."""
+
+
+class Jobs:
+    """Long operations run in the background; the page polls their progress."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items: dict[str, dict] = {}
+
+    def start(self, action: str, name: str, work) -> dict:
+        job = {
+            "id": uuid.uuid4().hex,
+            "action": action,
+            "name": name,
+            "status": "running",
+            "step": None,
+            "started": time.time(),
+            "finished": None,
+            "error": None,
+            "warnings": [],
+        }
+        with self.lock:
+            if any(j["name"] == name and j["status"] == "running" for j in self.items.values()):
+                raise SpeiiError(f"{name} is busy. Wait for the current step to finish.")
+            self.items[job["id"]] = job
+            for old in [j for j in self.items.values() if j["status"] != "running"][:-20]:
+                self.items.pop(old["id"])
+
+        def run():
+            def progress(step: str) -> None:
+                job["step"] = STEPS.get(step, step)
+
+            try:
+                job["warnings"] = [plain(warning) for warning in work(progress) or []]
+                job["status"] = "done"
+            except Exception as error:
+                job["error"] = readable(error)
+                job["status"] = "failed"
+            job["finished"] = time.time()
+
+        # Not a daemon thread: closing the window must not cut a deployment short.
+        threading.Thread(target=run, name=f"job-{name}").start()
+        return job
+
+    def all(self) -> list[dict]:
+        with self.lock:
+            return [dict(job) for job in self.items.values()]
+
+
+# The core writes for the console. People using the window have no commands to run.
+WORDING = [
+    (
+        r"Supervisor did not start\..*",
+        "Hosting did not start. Close SpeiiHosting, open it again and try once more.",
+    ),
+    (
+        r"Public routing failed to start\..*",
+        "The web server or the Cloudflare connection did not start. Try again in a moment.",
+    ),
+    (
+        r"(\S+) exited during startup\..*",
+        r"\1 stopped right after it started. Its messages show why.",
+    ),
+    (r"(\S+) crashed\. Inspect.*", r"\1 stopped by itself. Its messages show why."),
+    (r"did not become ready\..*", "did not answer in time. Its messages may show why."),
+    (r"did not become stopped\..*", "did not stop in time. Try again."),
+    (
+        r"Build/dependency command failed\..*",
+        "Installing or building the project failed. The build log shows why.",
+    ),
+    (r"Run speiihos init .*", "Connect your domain in Settings first."),
+    (r"(is missing)[.;] [Rr]un (speiihos )?doctor --install\.", r"\1. Reinstall SpeiiHosting."),
+    (
+        r"no built index\.html was found\. Use --dir .*",
+        "its finished pages were not found. Check the build command under More options.",
+    ),
+    (
+        r"Use --dir to select a build folder\. Found: none.*",
+        "No finished pages (index.html) were found in this folder.",
+    ),
+    (
+        r"Use --dir to select a build folder\. Found: (.*)",
+        r"More than one folder has finished pages. Name one under More options: \1",
+    ),
+    (r"(; |Supply |supply )?--run.*", r"\1a start command under More options."),
+    (r"already exists; use deploy or choose --name", "already exists. Choose another name"),
+    (
+        r"Use one lowercase DNS label for --subdomain.*",
+        "The address can only use small letters, numbers and -.",
+    ),
+    (r"--backend must identify a backend service", "Choose a private API to connect"),
+    (r" Choose --port or use --auto-port\.", " Another program is using it."),
+    (
+        r"cache purge failed\. Retry speiihos purge\.",
+        "Cloudflare may still show the old version for a while.",
+    ),
+    (r"Deployment succeeded; ", "The update worked. "),
+]
+
+
+def plain(text: str) -> str:
+    for pattern, words in WORDING:
+        text = re.sub(pattern, words, text, flags=re.DOTALL)
+    return text
+
+
+def readable(error: Exception) -> str:
+    if isinstance(error, SpeiiError):
+        return plain(str(error))
+    if isinstance(error, (ValidationError, ValueError)):
+        text = str(error)
+        # Validation messages can repeat their input, which may be a secret.
+        return (
+            "Some of the values are not valid. Check the name and the options."
+            if (isinstance(error, ValidationError) or len(text) > 200)
+            else text
+        )
+    if isinstance(error, OSError):
+        return f"The computer refused a file or network operation: {error.strerror or error}"
+    traceback.print_exception(error)
+    return "Something went wrong inside SpeiiHosting. The details are in the core log."
+
+
+class App:
+    def __init__(self):
+        self.jobs = Jobs()
+        self.autostart: tuple[float, bool] = (0.0, False)
+        self.paused = Store().home / "paused"
+
+    # ---- reading ----------------------------------------------------------
+    def state(self) -> dict:
+        store = Store()
+        settings = store.settings()
+        runtime = read_json(store.home / "runtime.json", {})
+        running = alive(store, "speii-daemon")
+        if time.monotonic() - self.autostart[0] > 30:
+            self.autostart = (time.monotonic(), startup.installed())
+        return {
+            "version": __version__,
+            "hosting": running,
+            "problem": (plain(runtime.get("infrastructure_error") or "") or None)
+            if running
+            else None,
+            "services": [describe(store, s, disk=False) for s in store.services().values()],
+            "jobs": self.jobs.all(),
+            "settings": {
+                "autostart": self.autostart[1],
+                "sleep_prevent": settings.sleep_prevent,
+                "max_upload_mb": settings.max_upload_mb,
+                "domain": settings.default_domain if settings.tunnel_id else None,
+                "reporting": reporting.host(store),
+            },
+            "tools": {
+                "nginx": bool(find_binary("nginx", store)),
+                "cloudflared": bool(find_binary("cloudflared", store)),
+                "node": bool(shutil.which("node") and shutil.which("npm")),
+            },
+            "data_folder": str(store.home),
+        }
+
+    def logs(self, name: str, kind: str) -> dict:
+        store = Store()
+        if kind not in LOG_KINDS:
+            raise Missing("Unknown log.")
+        path = store.home / "logs" / f"{self.known(store, name)}.{LOG_KINDS[kind]}"
+        try:
+            with path.open("rb") as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - 100_000))
+                text = handle.read().decode("utf-8", errors="replace")
+        except FileNotFoundError:
+            return {"text": ""}
+        # Drop a partial first line and terminal color codes.
+        text = text if size <= 100_000 else text.partition("\n")[2]
+        return {"text": re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)}
+
+    def known(self, store: Store, name: str) -> str:
+        """A registered name, or one that is being built by a running job."""
+        if name in store.services() or any(j["name"] == name for j in self.jobs.all()):
+            store.env_file(name)  # Validates the name before it becomes a path.
+            return name
+        raise Missing(f"{name} does not exist any more.")
+
+    def env(self, name: str) -> dict:
+        store = Store()
+        path = store.env_file(self.known(store, name))
+        return {"content": path.read_text(encoding="utf-8-sig") if path.is_file() else ""}
+
+    # ---- changing ---------------------------------------------------------
+    def register_autostart(self, store: Store) -> list[str]:
+        self.paused.unlink(missing_ok=True)
+        try:
+            if store.settings().autostart and not startup.installed():
+                startup.configure(store, True)
+            self.autostart = (0.0, False)
+            return []
+        except (SpeiiError, OSError) as error:
+            return [f"It is online, but it will not start with the computer: {readable(error)}"]
+
+    def host(self, body: dict) -> dict:
+        store = Store()
+        source = Path(str(body.get("path", "")))
+        details = explain(source)
+        kind = body.get("type") or details["type"]
+        if kind not in {"frontend", "dynamic", "backend", "bot"}:
+            raise SpeiiError("Choose what kind of project this is.")
+        name = str(body.get("name") or details["name"])
+        store.env_file(name)
+        if name in store.services():
+            raise SpeiiError(f"The name {name} is already used. Choose another name.")
+        visibility = body.get("visibility")
+        values: dict = {
+            "name": name,
+            "run": body.get("run") or None,
+            "build": body.get("build") or None,
+            "directory": Path(body["directory"]) if body.get("directory") else None,
+            "reuse_data": True,
+        }
+        if kind in {"dynamic", "backend"}:
+            values |= {"port": int(body.get("port") or details["port"]), "auto_port": True}
+        if kind in {"frontend", "dynamic"}:
+            if visibility not in {"quick", "local", "domain"}:
+                raise SpeiiError("Choose who can open this site.")
+            if visibility == "domain":
+                values["subdomain"] = str(body.get("subdomain") or name.lower())
+            else:
+                values["share"] = visibility
+        if body.get("env"):
+            atomic_write(store.env_file(name), str(body["env"]))
+
+        def work(progress):
+            Manager(store, progress).host(kind, source, **values)
+            return self.register_autostart(store)
+
+        return self.jobs.start("host", name, work)
+
+    def act(self, name: str, action: str, body: dict) -> dict:
+        store = Store()
+        if name not in store.services():
+            raise Missing(f"{name} does not exist any more.")
+
+        def work(progress):
+            manager = Manager(store, progress)
+            if action in {"start", "stop", "restart"}:
+                manager.lifecycle(name, action)
+                return [] if action == "stop" else self.register_autostart(store)
+            if action == "deploy":
+                return cloudflare.refresh_cache(store, manager.deploy(name))
+            if action == "rollback":
+                manager.deploy(name, rollback=True)
+            elif action == "remove":
+                manager.remove(name, purge_data=bool(body.get("delete_data")))
+            elif action == "visibility":
+                manager.set_visibility(name, str(body.get("mode")), body.get("subdomain") or None)
+            elif action == "link":
+                manager.link(
+                    name,
+                    str(body.get("backend")),
+                    str(body.get("prefix") or "/api"),
+                    strip_prefix=bool(body.get("strip_prefix", True)),
+                )
+            elif action == "unlink":
+                manager.unlink(name)
+            return []
+
+        if action not in {
+            "start",
+            "stop",
+            "restart",
+            "deploy",
+            "rollback",
+            "remove",
+            "visibility",
+            "link",
+            "unlink",
+        }:
+            raise Missing("Unknown action.")
+        return self.jobs.start(action, name, work)
+
+    def save_env(self, name: str, body: dict) -> dict:
+        store = Store()
+        if name not in store.services():
+            raise Missing(f"{name} does not exist any more.")
+        atomic_write(store.env_file(name), str(body.get("content", "")))
+        return self.act(name, "restart", {}) if body.get("restart") else {}
+
+    def settings(self, body: dict) -> dict:
+        store = Store()
+        for key in ("autostart", "sleep_prevent"):
+            if key in body:
+                preferences.change(store, key, "on" if body[key] else "off")
+        if "max_upload_mb" in body:
+            preferences.change(store, "max_upload_mb", str(int(body["max_upload_mb"])))
+        self.autostart = (0.0, False)
+        return {}
+
+    def zones(self, body: dict) -> dict:
+        client = self.client(body)
+        try:
+            return {"domains": [zone["name"] for zone in client.zones()]}
+        finally:
+            client.close()
+
+    def client(self, body: dict) -> cloudflare.Cloudflare:
+        token = str(body.get("token", "")).strip()
+        if not token:
+            raise SpeiiError("Paste your Cloudflare API token first.")
+        settings = Store().settings()
+        settings.cloudflare_api_token = token
+        return cloudflare.Cloudflare(settings)
+
+    def connect_domain(self, body: dict) -> dict:
+        store = Store()
+        client = self.client(body)
+        try:
+            with store.lock():
+                zone = cloudflare.choose_zone(client.zones(), str(body.get("domain", "")))
+                cloudflare.connect(store, client.settings, client, zone)
+        finally:
+            client.close()
+        return {"domain": zone["name"]}
+
+    def hosting(self, body: dict) -> dict:
+        store = Store()
+        if body.get("running"):
+            self.paused.unlink(missing_ok=True)
+            ensure_daemon(store)
+        else:
+            self.paused.touch()
+            stop_daemon(store)
+        return {}
+
+    def open(self, body: dict) -> dict:
+        """Open only addresses and folders this app already knows."""
+        if body.get("target") == "node":
+            webbrowser.open("https://nodejs.org/en/download")
+            return {}
+        if body.get("target") == "token":
+            webbrowser.open("https://dash.cloudflare.com/profile/api-tokens")
+            return {}
+        store = Store()
+        service = describe(store, store.resolve(str(body.get("name"))), disk=False)
+        if body.get("target") == "folder":
+            reveal(Path(service["source"]))
+        else:
+            url = service["local_url"] if body.get("target") == "local" else service["url"]
+            if not url:
+                raise SpeiiError("The address is not ready yet.")
+            webbrowser.open(url)
+        return {}
+
+    def resume(self) -> None:
+        """Opening the app brings sites back, unless the user stopped hosting."""
+        store = Store()
+        if not self.paused.exists() and any(
+            s.status == "running" for s in store.services().values()
+        ):
+            ensure_daemon(store)
+
+
+def reveal(path: Path) -> None:
+    import os
+    import subprocess
+
+    if not path.is_dir():
+        raise SpeiiError(f"The project folder has moved or was deleted: {path}")
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+
+def handler(app: App, token: str, page: Path):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "SpeiiHosting"
+        sys_version = ""
+        protocol_version = "HTTP/1.1"
+        timeout = 30
+
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status: int, body: bytes, kind: str, cache: str = "no-store") -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self' ipc: http://ipc.localhost; frame-ancestors 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, status: int, value: object) -> None:
+            self.reply(status, json.dumps(value, default=str).encode(), "application/json")
+
+        def handle_request(self, method: str) -> None:
+            length = self.headers.get("Content-Length", "0")
+            if not length.isdigit() or int(length) > BODY_LIMIT:
+                self.close_connection = True
+                return self.json(413, {"error": "That is too large."})
+            raw = self.rfile.read(int(length))
+            port = self.server.server_address[1]
+            if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+                return self.json(403, {"error": "Forbidden"})
+            url = urlsplit(self.path)
+            if not url.path.startswith("/api/"):
+                return self.static(url.path) if method == "GET" else self.json(405, {})
+            sent = self.headers.get("Authorization", "")
+            if not hmac.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+                return self.json(401, {"error": "Close this window and open SpeiiHosting again."})
+            try:
+                body = json.loads(raw) if raw else {}
+                if not isinstance(body, dict):
+                    raise ValueError("expected an object")
+                query = {key: value[0] for key, value in parse_qs(url.query).items()}
+                parts = [unquote(part) for part in url.path.split("/")[2:]]
+                self.json(200, route(app, method, parts, body, query))
+            except Missing as error:
+                self.json(404, {"error": str(error)})
+            except (SpeiiError, ValueError, OSError, httpx.HTTPError, psutil.Error) as error:
+                self.json(400, {"error": readable(error)})
+            except Exception as error:
+                self.json(500, {"error": readable(error)})
+
+        def static(self, path: str) -> None:
+            target = (page / unquote(path).lstrip("/")).resolve()
+            if not target.is_relative_to(page) or not target.is_file():
+                target = page / "index.html"
+            kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            # Windows can map .js to text/plain in its registry, which blocks modules.
+            kind = {".js": "text/javascript", ".css": "text/css"}.get(target.suffix, kind)
+            self.reply(200, target.read_bytes(), kind)
+
+        def do_GET(self):
+            self.handle_request("GET")
+
+        def do_POST(self):
+            self.handle_request("POST")
+
+    return Handler
+
+
+def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> object:
+    match (method, *parts):
+        case ("GET", "state"):
+            return app.state()
+        case ("GET", "services", name, "logs"):
+            return app.logs(name, query.get("kind", "app"))
+        case ("GET", "services", name, "env"):
+            return app.env(name)
+        case ("POST", "inspect"):
+            return explain(Path(str(body.get("path", ""))))
+        case ("POST", "services"):
+            return app.host(body)
+        case ("POST", "services", name, "env"):
+            return app.save_env(name, body)
+        case ("POST", "services", name, action):
+            return app.act(name, action, body)
+        case ("POST", "settings"):
+            return app.settings(body)
+        case ("POST", "domain", "zones"):
+            return app.zones(body)
+        case ("POST", "domain", "connect"):
+            return app.connect_domain(body)
+        case ("POST", "hosting"):
+            return app.hosting(body)
+        case ("POST", "open"):
+            return app.open(body)
+    raise Missing("Unknown address.")
+
+
+def create(port: int = 0) -> tuple[ThreadingHTTPServer, str, App]:
+    page = Path(str(files("speiihosting").joinpath("webui"))).resolve()
+    if not (page / "index.html").is_file():
+        raise SpeiiError(
+            "The control panel is not included in this copy. Build it with: "
+            "cd desktop && npm install && npm run ui"
+        )
+    token = secrets.token_urlsafe(32)
+    app = App()
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler(app, token, page))
+    # The token follows '#', which browsers never send to any server or log.
+    return server, f"http://127.0.0.1:{server.server_address[1]}/#{token}", app
+
+
+def serve(port: int = 0, browser: bool = False, parent: bool = False) -> None:
+    server, url, app = create(port)
+    if parent:
+        # The window reads one line, then holds stdin open while it is alive.
+        print(json.dumps({"url": url}), flush=True)
+
+        def follow_window():
+            while sys.stdin.buffer.read(1024):
+                pass
+            server.shutdown()
+
+        threading.Thread(target=follow_window, daemon=True).start()
+    else:
+        print(f"SpeiiHosting control panel: {url}\nPress Ctrl+C to close it; sites stay online.")
+    if browser:
+        webbrowser.open(url)
+    threading.Thread(target=app.resume, daemon=True).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog="speiihosting.api")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--parent", action="store_true", help="exit when stdin closes")
+    options = parser.parse_args()
+    try:
+        serve(options.port, parent=options.parent)
+    except SpeiiError as error:
+        raise SystemExit(str(error)) from None

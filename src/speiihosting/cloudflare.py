@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
+from concurrent.futures import Executor, Future
 
 import httpx
 
 from .config import Service, Settings, SpeiiError
 from .storage import Store, atomic_write
+from .system import quiet
 
 
 class Cloudflare:
@@ -185,7 +188,7 @@ def local_command(store: Store, *args: str) -> subprocess.CompletedProcess:
     binary = find_binary("cloudflared", store)
     if not binary:
         raise SpeiiError("cloudflared is missing. Run speiihos doctor --install.")
-    result = subprocess.run([binary, *args], text=True, capture_output=True)
+    result = subprocess.run([binary, *args], text=True, capture_output=True, **quiet())
     if result.returncode:
         raise SpeiiError(f"cloudflared failed: {result.stderr.strip()}")
     return result
@@ -228,3 +231,146 @@ def sync_routes(
             client.configure(services, store, old_domains)
         finally:
             client.close()
+
+
+def refresh_cache(store: Store, service: Service) -> list[str]:
+    """Make visitors see a new release at once; a failure never undoes the deployment."""
+    if service.type != "frontend" or not service.zone_id:
+        return []
+    client = Cloudflare(store.settings())
+    try:
+        client.purge(service)
+        return []
+    except (SpeiiError, httpx.HTTPError):
+        return ["Deployment succeeded; cache purge failed. Retry speiihos purge."]
+    finally:
+        client.close()
+
+
+def choose_zone(zones: list[dict], domain: str) -> dict:
+    matches = [z for z in zones if z["name"] == domain.lower().rstrip(".")]
+    if len(matches) != 1:
+        raise SpeiiError("That domain is not accessible to this token.")
+    return matches[0]
+
+
+def connect(store: Store, settings: Settings, client: Cloudflare, zone: dict) -> None:
+    """Attach one of the user's Cloudflare domains. The caller holds the registry lock."""
+    import socket
+
+    if settings.tunnel_id and settings.cloudflare_account_id != zone["account"]["id"]:
+        raise SpeiiError(
+            "Existing tunnel belongs to another account. Use a separate SPEIIHOSTING_HOME."
+        )
+    settings.default_domain = zone["name"]
+    settings.cloudflare_account_id = zone["account"]["id"]
+    settings.tunnel_name = f"speiihosting-{socket.gethostname()}"[:63]
+    if not settings.tunnel_id or settings.tunnel_mode != "remote":
+        client.create_tunnel()
+    else:
+        settings.tunnel_token = client.request("GET", client.tunnel_path + "/token")["result"]
+    settings.tunnel_mode = "remote"
+    store.save_settings(settings)
+    client.configure(store.services(), store)
+
+
+class QuickTunnel:
+    """Learns the temporary address that cloudflared prints for an account-free tunnel."""
+
+    ADDRESS = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")
+
+    # Cloudflare registers the connection first and publishes the DNS name later,
+    # often after a minute or more. Report the address as ready only once a
+    # request through it comes back to this computer.
+    CHECK_SECONDS = 5
+    SLOW_CHECK_SECONDS = 30
+
+    def __init__(self, service: str = ""):
+        self.service = service
+        self.pending: Future | None = None
+        self.reset()
+
+    def reset(self) -> None:
+        self.url: str | None = None
+        self.connected = False
+        self.ready = False
+        self.checks = 0
+        self.next_check = 0.0
+
+    def poll(self, pool: Executor, now: float) -> None:
+        """Called by the supervisor loop; the request itself runs in its worker pool."""
+        if self.pending:
+            if not self.pending.done():
+                return
+            url, reached = self.pending.result()
+            self.pending = None
+            # Ignore an answer about an address that has been replaced meanwhile.
+            if url == self.url:
+                self.ready = reached
+        if self.ready or not (self.url and self.connected) or now < self.next_check:
+            return
+        self.checks += 1
+        self.next_check = now + (
+            self.CHECK_SECONDS if self.checks < 60 else self.SLOW_CHECK_SECONDS
+        )
+        self.pending = pool.submit(self.reach, self.url, self.service)
+
+    @staticmethod
+    def published(client: httpx.Client, host: str) -> bool:
+        try:
+            answer = client.get(
+                "https://cloudflare-dns.com/dns-query",
+                params={"name": host, "type": "A"},
+                headers={"accept": "application/dns-json"},
+            )
+            answer.raise_for_status()
+            return bool(answer.json().get("Answer"))
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return True  # This network blocks the question; try the address itself.
+
+    @staticmethod
+    def reach(url: str, service: str) -> tuple[str, bool]:
+        """Internet providers may answer unknown names themselves, so compare the content.
+
+        They may also remember such an answer for minutes. Ask Cloudflare whether the
+        name exists before this computer looks it up in the normal way.
+        """
+        from .nginx import PROBE_PATH
+
+        try:
+            with httpx.Client(timeout=8, trust_env=False) as client:
+                if not QuickTunnel.published(client, url.removeprefix("https://")):
+                    return url, False
+                response = client.get(url + PROBE_PATH)
+            return url, response.status_code == 200 and response.text == service
+        except (httpx.HTTPError, OSError, ValueError):
+            return url, False
+
+    def line(self, text: str) -> None:
+        match = self.ADDRESS.search(text)
+        if match:
+            self.url = match.group()
+        if "Registered tunnel connection" in text:
+            self.connected = True
+
+    def state(self) -> dict:
+        return {"url": self.url, "connected": self.connected, "ready": self.ready}
+
+    @staticmethod
+    def worker_name(service: str) -> str:
+        # A dot cannot appear in a service name, so this never collides with one.
+        return f"{service}.tunnel"
+
+    @staticmethod
+    def command(binary: str, config: str, port: int) -> list[str]:
+        # An explicit empty config stops cloudflared from reading rules that belong
+        # to the user's own tunnels in ~/.cloudflared/config.yml.
+        return [
+            binary,
+            "tunnel",
+            "--config",
+            config,
+            "--no-autoupdate",
+            "--url",
+            f"http://127.0.0.1:{port}",
+        ]

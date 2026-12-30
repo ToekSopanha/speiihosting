@@ -9,3 +9,10 @@ __pycache__/
 dist/
 build/
 .coverage
+# Built from desktop/ui by "npm run ui"
+src/speiihosting/webui/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/payload/
+desktop/.cache/

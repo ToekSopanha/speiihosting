@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import signal
 import subprocess
 import time
 
+from .cloudflare import QuickTunnel
 from .config import SpeiiError
 from .doctor import find_binary
 from .health import HealthMonitor
@@ -21,9 +23,46 @@ from .process import (
     matches,
     terminate_tree,
 )
+from .reporting import Reporter
 from .security import safe_environment
-from .storage import Store, file_lock, read_json, write_json
+from .storage import Store, atomic_write, file_lock, read_json, write_json
+from .system import stay_awake
 from .transactions import pending, recover
+
+
+def fingerprint(store: Store) -> tuple:
+    """Cheap change detection for every file that can alter the desired state."""
+
+    def stamp(path):
+        try:
+            stat = path.stat()
+            return stat.st_mtime_ns, stat.st_size, stat.st_ino
+        except OSError:
+            return None
+
+    return tuple(
+        stamp(store.home / name)
+        for name in ("services.json", "config.json", "credentials.json", "pids/stop.json", "sites")
+    )
+
+
+def idle(store: Store, workers: dict[str, Worker], stopping_now) -> None:
+    """Wait for work: react within 100 ms to changes, but sleep while all is stable.
+
+    A full cycle validates the registry and samples processes. Running it only when
+    something changed, or once a second, keeps an idle computer quiet.
+    """
+    settled = all(w.process and time.monotonic() - w.started_at > 3 for w in workers.values())
+    deadline = time.monotonic() + (1 if settled else 0.25)
+    before = fingerprint(store)
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        if (
+            stopping_now()
+            or fingerprint(store) != before
+            or any(w.process and w.process.poll() is not None for w in workers.values())
+        ):
+            return
 
 
 def run(store: Store) -> None:
@@ -39,9 +78,10 @@ def run(store: Store) -> None:
             if matches(record):
                 terminate_tree(record["pid"], record["created"])
             path.unlink(missing_ok=True)
-        logger = logger_for(store.home / "logs/speii-daemon.log")
+        logger = logger_for(store.home / "logs/speii-daemon.log", "%(asctime)s %(message)s")
         workers: dict[str, Worker] = {}
         monitor = HealthMonitor()
+        reporter = Reporter()
         last_write = 0.0
         last_transition = None
         failed = {}
@@ -50,6 +90,7 @@ def run(store: Store) -> None:
         quarantined_routing = None
         quarantine_public_block = False
         stopping = False
+        awake = False
 
         def shutdown(*_):
             nonlocal stopping
@@ -86,7 +127,7 @@ def run(store: Store) -> None:
                     settings = store.settings()
                     services = store.services()
                     affected_public = any(
-                        s.full_domain and (s.name in quarantined or s.backend in quarantined)
+                        s.proxied and (s.name in quarantined or s.backend in quarantined)
                         for s in services.values()
                     )
                     if affected_public:
@@ -115,10 +156,12 @@ def run(store: Store) -> None:
                         quarantine_public_block = False
                         quarantined_routing = None
                     wanted: dict[str, tuple] = {}
-                    public = any(s.full_domain and s.status == "running" for s in services.values())
+                    running = [s for s in services.values() if s.status == "running"]
+                    public = any(s.full_domain for s in running)
+                    observers: dict[str, QuickTunnel] = {}
                     infrastructure_error = None
                     try:
-                        if public:
+                        if any(s.proxied for s in running):
                             nginx = Nginx(store)
                             wanted["nginx"] = (
                                 nginx.command("-g", "daemon off;"),
@@ -127,56 +170,66 @@ def run(store: Store) -> None:
                                 safe_environment(),
                                 None,
                             )
-                            cloudflared = find_binary("cloudflared", store)
-                            if not cloudflared:
-                                raise SpeiiError("cloudflared is missing; run doctor --install.")
+                        quick = [s for s in running if s.quick_tunnel and not s.full_domain]
+                        cloudflared = find_binary("cloudflared", store) if public or quick else None
+                        if (public or quick) and not cloudflared:
+                            raise SpeiiError("cloudflared is missing; run doctor --install.")
+                        for service in quick:
+                            if service.name in quarantined:
+                                continue
+                            empty = store.home / "quick-tunnel.yml"
+                            if not empty.exists():
+                                atomic_write(empty, "{}\n")
+                            name = QuickTunnel.worker_name(service.name)
+                            wanted[name] = (
+                                QuickTunnel.command(cloudflared, str(empty), service.local_port),
+                                store.home,
+                                service.local_port,
+                                safe_environment(),
+                                None,
+                            )
+                            observers[name] = QuickTunnel(service.name)
+                        if public:
                             if settings.tunnel_mode == "remote":
-                                env = safe_environment()
-                                env["TUNNEL_TOKEN"] = (
+                                token = (
                                     settings.tunnel_token.get_secret_value()
                                     if settings.tunnel_token
                                     else ""
                                 )
-                                command = [
-                                    cloudflared,
-                                    "tunnel",
-                                    "--no-autoupdate",
-                                    "--pidfile",
-                                    str(store.home / "pids/tunnel-connected.pid"),
-                                    "run",
-                                ]
-                                revision = (
-                                    settings.tunnel_id,
-                                    settings.tunnel_token.get_secret_value()
-                                    if settings.tunnel_token
-                                    else "",
-                                )
+                                env = safe_environment()
+                                env["TUNNEL_TOKEN"] = token
+                                source = []
                                 # A hash is safe to persist as the runtime generation.
-                                import hashlib
-
-                                revision = hashlib.sha256(repr(revision).encode()).hexdigest()
+                                revision = hashlib.sha256(
+                                    repr((settings.tunnel_id, token)).encode()
+                                ).hexdigest()
                             else:
                                 env = safe_environment()
-                                command = [
-                                    cloudflared,
-                                    "tunnel",
-                                    "--config",
-                                    str(store.home / "tunnel.yml"),
-                                    "--no-autoupdate",
-                                    "--pidfile",
-                                    str(store.home / "pids/tunnel-connected.pid"),
-                                    "run",
-                                ]
+                                source = ["--config", str(store.home / "tunnel.yml")]
                                 revision = (store.home / "tunnel.yml").stat().st_mtime_ns
+                            command = [
+                                cloudflared,
+                                "tunnel",
+                                *source,
+                                "--no-autoupdate",
+                                "--pidfile",
+                                str(store.home / "pids/tunnel-connected.pid"),
+                                "run",
+                            ]
                             wanted["cloudflared"] = (command, store.home, revision, env, None)
                     except (SpeiiError, OSError, ValueError, subprocess.SubprocessError) as error:
                         infrastructure_error = str(error)
                         if failed.get("infrastructure") != infrastructure_error:
                             logger.error("Public routing unavailable: %s", infrastructure_error)
                             failed["infrastructure"] = infrastructure_error
+                    else:
+                        failed.pop("infrastructure", None)
                     if quarantine_public_block:
                         wanted.pop("nginx", None)
                         infrastructure_error = "Public routing paused because recovery could not safely quarantine a site."
+                    if settings.sleep_prevent != awake:
+                        awake = settings.sleep_prevent
+                        stay_awake(awake)
                     if settings.sleep_prevent and platform.system() == "Darwin":
                         wanted["sleep"] = (
                             ["/usr/bin/caffeinate", "-is"],
@@ -222,9 +275,18 @@ def run(store: Store) -> None:
                             if name == "cloudflared":
                                 (store.home / "pids/tunnel-connected.pid").unlink(missing_ok=True)
                             workers[name] = Worker(
-                                store, name, command, cwd, generation, env, service
+                                store,
+                                name,
+                                command,
+                                cwd,
+                                generation,
+                                env,
+                                service,
+                                observers.get(name),
                             )
                         workers[name].tick()
+                        if workers[name].observer:
+                            workers[name].observer.poll(monitor.pool, time.monotonic())
                     states = {}
                     health_states = monitor.poll(
                         {k: v for k, v in services.items() if k not in quarantined}, workers
@@ -277,6 +339,9 @@ def run(store: Store) -> None:
                                 state.get("pid"),
                                 state.get("health", {}).get("status"),
                                 state.get("uptime", 0) >= 1,
+                                state.get("url"),
+                                state.get("connected"),
+                                state.get("ready"),
                             )
                             for name, state in {**states, **payload["infrastructure"]}.items()
                         ]
@@ -288,10 +353,16 @@ def run(store: Store) -> None:
                     ):
                         write_json(store.home / "runtime.json", payload, durable=False)
                         last_write, last_transition = now, transition
+                    # Report public sites for abuse monitoring, if a destination is set.
+                    reporter.tick(store, services, payload)
                     # Nginx writes its own logs: rotate and signal it to reopen.
                     rotated = False
-                    for filename in ("nginx_access.log", "nginx_error.log"):
-                        path = store.home / "logs" / filename
+                    logs = store.home / "logs"
+                    for path in [
+                        logs / "nginx_access.log",
+                        logs / "nginx_error.log",
+                        *logs.glob("*.access.log"),
+                    ]:
                         if path.exists() and path.stat().st_size >= LOG_BYTES:
                             if os.name == "nt":
                                 # Windows cannot rename an open Nginx file.
@@ -308,9 +379,10 @@ def run(store: Store) -> None:
                         Nginx(store).signal("reopen")
                 except Exception as error:
                     logger.error("Supervisor cycle failed: %s", error)
-                time.sleep(0.25)
+                idle(store, workers, stopping_now=lambda: stopping)
         finally:
             monitor.close()
+            reporter.close()
             for worker in workers.values():
                 worker.stop()
             write_json(

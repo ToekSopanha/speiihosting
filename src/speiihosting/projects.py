@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -60,12 +61,54 @@ def project_name(source: Path, explicit: str | None, port: int | None = None) ->
     return valid_name(name or f"backend-{port or 'app'}")
 
 
+# Never copied into a public web root, even when the project folder itself is served.
+PRIVATE_FILES = (
+    ".*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.sqlite",
+    "*.sqlite3",
+    "*.db",
+    "*.sql",
+    "*.bak",
+    "*credential*.json",
+    "*service-account*.json",
+    "*service_account*.json",
+    "*firebase-adminsdk*.json",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "composer.json",
+    "composer.lock",
+    "requirements*.txt",
+    "pyproject.toml",
+    "speiihosting.toml",
+    "dockerfile*",
+    "docker-compose*",
+    "compose.y*ml",
+)
+
+
+def has_build(source: Path) -> bool:
+    return "build" in manifest(source).get("scripts", {})
+
+
 def static_candidates(source: Path) -> list[Path]:
-    return [
-        p
-        for p in (source / "dist", source / "build", source / "out", source / "public", source)
-        if (p / "index.html").is_file()
+    folders = [
+        source / "dist",
+        source / "build",
+        source / "out",
+        source / ".output/public",
+        *sorted(source.glob("dist/*/browser")),
     ]
+    if not has_build(source):
+        # A project with a build step keeps its unbuilt source and templates in
+        # these folders. Publishing them would expose private files.
+        folders += [source / "public", source]
+    return [p for p in folders if (p / "index.html").is_file()]
 
 
 def static_directory(source: Path, override: Path | None = None) -> Path:
@@ -75,6 +118,11 @@ def static_directory(source: Path, override: Path | None = None) -> Path:
             raise SpeiiError(f"No index.html in {path}.")
         return path
     choices = static_candidates(source)
+    if not choices and has_build(source):
+        raise SpeiiError(
+            "This project must be built before it can be published, and no built "
+            "index.html was found. Use --dir to select the build folder."
+        )
     if len(choices) != 1:
         raise SpeiiError(
             "Use --dir to select a build folder. Found: "
@@ -85,6 +133,14 @@ def static_directory(source: Path, override: Path | None = None) -> Path:
 
 def shell_command(command: str) -> list[str]:
     return ["cmd.exe", "/d", "/s", "/c", command] if os.name == "nt" else ["/bin/sh", "-c", command]
+
+
+def base_python() -> str:
+    """The console interpreter; autostart runs the windowless pythonw.exe on Windows."""
+    path = Path(sys.executable)
+    if path.name.lower() == "pythonw.exe" and path.with_name("python.exe").is_file():
+        return str(path.with_name("python.exe"))
+    return sys.executable
 
 
 def executable(name: str) -> str:
@@ -174,13 +230,23 @@ def ignore(directory: str, names: list[str]) -> set[str]:
     }
 
 
-def copy_source(source: Path, destination: Path) -> None:
+def private_file(name: str) -> bool:
+    """Files that must stay out of a public web root. /.well-known is public by design."""
+    lowered = name.lower()
+    return lowered != ".well-known" and any(
+        fnmatch.fnmatchcase(lowered, pattern) for pattern in PRIVATE_FILES
+    )
+
+
+def copy_source(source: Path, destination: Path, *, public: bool = False) -> None:
     if destination == source or source in destination.parents:
         raise SpeiiError("The hosting data directory must be outside the source project.")
 
     # Do not follow links to secrets or a recursive parent outside the project.
     def safe_ignore(directory: str, names: list[str]) -> set[str]:
         ignored = ignore(directory, names)
+        if public:
+            ignored |= {name for name in names if private_file(name)}
         for name in set(names) - ignored:
             item = Path(directory) / name
             if item.is_symlink() and item.is_dir():
@@ -253,7 +319,7 @@ def prepare(service: Service, candidate: Path, site: Path, log: Path, install: b
         if not marker.exists():
             if environment.exists():
                 shutil.rmtree(environment)
-            run_build([sys.executable, "-m", "venv", str(environment)], candidate, log, build_env)
+            run_build([base_python(), "-m", "venv", str(environment)], candidate, log, build_env)
             command = [str(python), "-m", "pip", "install"]
             if requirements.exists():
                 verification = (

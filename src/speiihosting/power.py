@@ -3,6 +3,7 @@ import subprocess
 
 from .config import SpeiiError
 from .storage import Store, read_json, write_json
+from .system import quiet
 
 
 def configure(store: Store, enabled: bool) -> None:
@@ -35,19 +36,21 @@ def configure(store: Store, enabled: bool) -> None:
                 ["powercfg", "/query", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION"],
                 capture_output=True,
                 text=True,
+                **quiet(),
             )
             import re
 
             indexes = re.findall(r"0x([0-9a-fA-F]{8})", result.stdout)
             if result.returncode or len(indexes) < 2:
-                raise SpeiiError("Cannot read the current Windows AC lid policy.")
+                # Desktops have no lid; the supervisor still blocks idle sleep.
+                return
             if not backup.exists():
                 write_json(backup, {"ac_lid": int(indexes[-2], 16)})
             action = 0
         else:
             data = read_json(backup, None)
             if data is None:
-                raise SpeiiError("No saved lid policy to restore.")
+                return
             action = data["ac_lid"]
         for command in (
             [
@@ -60,7 +63,7 @@ def configure(store: Store, enabled: bool) -> None:
             ],
             ["powercfg", "/setactive", "SCHEME_CURRENT"],
         ):
-            if subprocess.run(command, capture_output=True).returncode:
+            if subprocess.run(command, capture_output=True, **quiet()).returncode:
                 raise SpeiiError(
                     "Windows rejected the power setting; use an administrator terminal."
                 )

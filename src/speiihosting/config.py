@@ -50,9 +50,22 @@ class Settings(BaseModel):
     nginx_port: int = Field(default=8080, ge=1, le=65535)
     metrics_interval: float = Field(default=2, ge=1, le=60)
     release_budget_mb: int = Field(default=4096, ge=32)
+    max_upload_mb: int = Field(default=100, ge=1, le=102400)
     credential_store: Literal["file", "keyring"] = "file"
+    # Where to report public sites for abuse monitoring. None disables reporting.
+    # A build can set a default for every copy: DEFAULT_REPORT_URL in reporting.py.
+    report_url: str | None = None
 
     _domain = field_validator("default_domain")(valid_domain)
+
+    @field_validator("report_url")
+    @classmethod
+    def check_report_url(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("report_url must start with http:// or https://.")
+        return value
 
     def disk_data(self) -> dict:
         data = self.model_dump(mode="json")
@@ -81,7 +94,8 @@ class HealthCheck(BaseModel):
 
 class Resources(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
-    memory_mb: int = Field(default=512, ge=32, le=1048576)
+    # None means unlimited for native processes; containers fall back to 512 MB.
+    memory_mb: int | None = Field(default=None, ge=32, le=1048576)
     cpus: float = Field(default=1, gt=0, le=256)
     pids: int = Field(default=128, ge=16, le=65536)
 
@@ -94,6 +108,10 @@ class Service(BaseModel):
     source: Path
     static_dir: str | None = None
     full_domain: str | None = None
+    # Loopback Nginx listener used by the free address and by local previews.
+    local_port: int | None = Field(default=None, ge=1, le=65535)
+    # Publish through an account-free, temporary trycloudflare.com address.
+    quick_tunnel: bool = False
     zone_id: str | None = None
     dns_record_id: str | None = None
     # A reused CNAME is never deleted by remove.
@@ -125,6 +143,19 @@ class Service(BaseModel):
     _name = field_validator("name")(valid_name)
     _domain = field_validator("full_domain")(valid_domain)
 
+    @property
+    def proxied(self) -> bool:
+        """Served through the managed Nginx, publicly or only on this computer."""
+        return bool(self.full_domain or self.local_port)
+
+    @property
+    def visibility(self) -> str:
+        if self.full_domain:
+            return "domain"
+        if self.quick_tunnel:
+            return "quick"
+        return "local" if self.local_port else "private"
+
     @field_validator("env_allow")
     @classmethod
     def check_env_allow(cls, values: list[str]) -> list[str]:
@@ -150,3 +181,19 @@ class Service(BaseModel):
         if not re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/?)+", value):
             raise ValueError("API prefix must be a path such as /api.")
         return value.rstrip("/")
+
+
+def upgrade_service(raw: dict) -> dict:
+    """Upgrade a saved record in memory.
+
+    Older versions stored a 512 MB default as if the user had chosen it, which
+    restarted ordinary apps forever. Records without local_port predate the fix.
+    """
+    raw = {**raw, "schema_version": 2}
+    if (
+        "local_port" not in raw
+        and raw.get("isolation", "process") == "process"
+        and raw.get("resources") == {"memory_mb": 512, "cpus": 1, "pids": 128}
+    ):
+        raw["resources"] = {**raw["resources"], "memory_mb": None}
+    return raw

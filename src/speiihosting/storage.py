@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .config import Service, Settings, SpeiiError, valid_name
+from .config import Service, Settings, SpeiiError, upgrade_service, valid_name
 
 
 def atomic_write(path: Path, data: str | bytes, *, durable: bool = True) -> None:
@@ -57,7 +57,7 @@ def read_json(path: Path, default: object = None):
 
 
 @contextmanager
-def file_lock(path: Path, timeout: float = 30):
+def file_lock(path: Path, timeout: float = 30, busy: str | None = None):
     """An OS lock, released even when a CLI or supervisor crashes."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with path.open("a+b") as handle:
@@ -80,7 +80,7 @@ def file_lock(path: Path, timeout: float = 30):
             except OSError:
                 if time.monotonic() >= deadline:
                     raise SpeiiError(
-                        f"Another Speii process holds {path.name}; try again."
+                        busy or f"Another Speii process holds {path.name}; try again."
                     ) from None
                 time.sleep(0.05)
         try:
@@ -114,11 +114,52 @@ class Store:
                 "nginx",
                 "nginx/logs",
                 "nginx/speiihosting.d",
+                "locks",
             ):
                 (self.home / directory).mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def lock(self):
-        return file_lock(self.home / "state.lock")
+        """Short critical section around the registry; never held during a build."""
+        return file_lock(self.home / "state.lock", timeout=60)
+
+    def service_lock(self, name: str):
+        """Serialize builds and removal of one service without blocking the others."""
+        return file_lock(
+            self.home / "locks" / (valid_name(name) + ".lock"),
+            timeout=0,
+            busy=f"{name} is being built or changed; wait for it to finish.",
+        )
+
+    @contextmanager
+    def reserve(self, service: Service):
+        """Keep a new service's ports and hostname while it builds unlocked."""
+        from .process import identity
+
+        path = self.home / "locks" / (service.name + ".reserve")
+        write_json(
+            path,
+            {
+                **identity(os.getpid()),
+                "name": service.name,
+                "ports": [p for p in (service.port, service.local_port) if p],
+                "full_domain": service.full_domain,
+            },
+            durable=False,
+        )
+        try:
+            yield
+        finally:
+            path.unlink(missing_ok=True)
+
+    def reservations(self, exclude: str | None = None) -> list[dict]:
+        from .process import matches
+
+        records = []
+        for path in (self.home / "locks").glob("*.reserve"):
+            record = read_json(path, {})
+            if record.get("name") != exclude and matches(record):
+                records.append(record)
+        return records
 
     def cached_json(self, name: str, default):
         import copy
@@ -182,8 +223,9 @@ class Store:
             for value in raw.values():
                 if not isinstance(value, dict) or value.get("schema_version", 1) not in {1, 2}:
                     raise ValueError("unsupported schema version")
-                value["schema_version"] = 2
-            services = {key: Service.model_validate(value) for key, value in raw.items()}
+            services = {
+                key: Service.model_validate(upgrade_service(value)) for key, value in raw.items()
+            }
             if any(key != service.name for key, service in services.items()):
                 raise ValueError("service keys must match names")
             return services
@@ -193,7 +235,7 @@ class Store:
             ) from error
 
     def save_services(self, services: dict[str, Service]) -> None:
-        ports = [s.port for s in services.values() if s.port is not None]
+        ports = [p for s in services.values() for p in (s.port, s.local_port) if p is not None]
         domains = [s.full_domain for s in services.values() if s.full_domain]
         if len(set(ports)) != len(ports) or len(set(domains)) != len(domains):
             raise SpeiiError("Service ports and public hostnames must be unique.")

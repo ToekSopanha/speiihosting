@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from importlib.resources import files
+from pathlib import Path
 
 import httpx
 
@@ -48,7 +49,11 @@ def verified_download(client: httpx.Client, asset: dict) -> bytes:
 
 def find_binary(name: str, store: Store) -> str | None:
     suffix = ".exe" if os.name == "nt" else ""
-    paths = [store.home / "bin" / (name + suffix)]
+    # The desktop installer ships its binaries beside its private Python.
+    bundled = Path(sys.prefix) / "speii-bin"
+    paths = [store.home / "bin" / (name + suffix), bundled / (name + suffix)]
+    if name == "nginx":
+        paths.append(bundled / "nginx/nginx.exe")
     if name == "nginx":
         paths.append(store.home / "bin/nginx/nginx.exe")
     for path in paths:

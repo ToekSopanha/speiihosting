@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .config import HealthCheck, Resources, Service, SpeiiError
-from .projects import detect, manifest, project_name, static_candidates
+from .projects import detect, has_build, manifest, project_name, static_candidates
 
 try:
     import tomllib
@@ -24,6 +24,7 @@ class ProjectConfig(BaseModel):
     name: str | None = None
     subdomain: str | None = None
     domain: str | None = None
+    share: Literal["quick", "local"] | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
     directory: Path | None = Field(default=None, alias="dir")
     run: str | None = None
@@ -79,14 +80,24 @@ def options(source: Path, kind: str, overrides: dict, path: Path | None = None) 
         result["port"] = 3000
     if kind == "backend" and not result["port"]:
         raise SpeiiError("A backend requires --port or port in speiihosting.toml.")
-    if kind in {"frontend", "dynamic"} and not result["subdomain"]:
-        raise SpeiiError("Public hosting requires --subdomain or subdomain in speiihosting.toml.")
     webhook = result.pop("webhook")
     if kind == "bot":
-        if webhook and (not result["port"] or not result["subdomain"]):
-            raise SpeiiError("Webhook mode requires --port and --subdomain.")
-        if not webhook and any(result[key] is not None for key in ("port", "subdomain", "domain")):
+        if webhook and not result["port"]:
+            raise SpeiiError("Webhook mode requires --port.")
+        if not webhook and any(
+            result[key] is not None for key in ("port", "subdomain", "domain", "share")
+        ):
             raise SpeiiError("Use --webhook to expose a bot port and subdomain.")
+    if overrides.get("share"):
+        # An explicit command-line choice wins over the saved project settings.
+        result["subdomain"] = result["domain"] = None
+    elif result["subdomain"]:
+        result["share"] = None
+    elif not result["share"] and (kind in {"frontend", "dynamic"} or (kind == "bot" and webhook)):
+        # No domain needed: publish on a free, temporary trycloudflare.com address.
+        result["share"] = "quick"
+    if kind == "backend" and result["share"]:
+        raise SpeiiError("Backends stay private. Link one to a site to expose its API route.")
     if kind in {"backend", "bot"} and result["backend"]:
         raise SpeiiError("Only frontend/dynamic services can link to a backend.")
     if kind != "backend" and result["frontend"]:
@@ -175,7 +186,12 @@ def preview(store, source: Path, kind: str, values: dict) -> dict:
         from .projects import static_directory
 
         command = []
-        output = str(static_directory(source, values.get("directory")))
+        builds = values.get("build") or (not values.get("directory") and has_build(source))
+        output = (
+            str(values.get("directory") or "<build output>")
+            if builds
+            else str(static_directory(source, values.get("directory")))
+        )
     elif service.isolation == "podman":
         command = [
             "podman",
@@ -195,6 +211,8 @@ def preview(store, source: Path, kind: str, values: dict) -> dict:
     url = (
         (f"https://{domain}" if subdomain == "@" else f"https://{subdomain}.{domain}")
         if subdomain is not None
+        else "https://<temporary-name>.trycloudflare.com"
+        if values.get("share") == "quick"
         else None
     )
     routes = []
@@ -229,7 +247,8 @@ def preview(store, source: Path, kind: str, values: dict) -> dict:
         "build": values.get("build")
         or (
             "npm run build"
-            if kind == "dynamic" and "build" in manifest(source).get("scripts", {})
+            if has_build(source)
+            and (kind == "dynamic" or (kind == "frontend" and not values.get("directory")))
             else None
         ),
         "install_dependencies": values.get("install", True)

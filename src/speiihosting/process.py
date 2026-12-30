@@ -17,15 +17,20 @@ from .security import app_values, safe_environment
 from .storage import Store, read_json, write_json
 
 LOG_BYTES = 5_000_000
+# After this many quick failures in a row, keep trying at a slower pace. A bot
+# must come back by itself when the internet or another dependency returns.
+FAST_RETRIES = 5
+STABLE_SECONDS = 60
+MAX_RETRY_SECONDS = 300
 
 
-def logger_for(path: Path) -> logging.Logger:
+def logger_for(path: Path, layout: str = "%(message)s") -> logging.Logger:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     logger = logging.Logger(str(path))
     handler = logging.handlers.RotatingFileHandler(
         path, maxBytes=LOG_BYTES, backupCount=1, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setFormatter(logging.Formatter(layout))
     logger.addHandler(handler)
     return logger
 
@@ -36,7 +41,7 @@ def close_logger(logger: logging.Logger) -> None:
         logger.removeHandler(handler)
 
 
-def pump(pipe, logger: logging.Logger) -> None:
+def pump(pipe, logger: logging.Logger, on_line=None) -> None:
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
     try:
@@ -51,6 +56,8 @@ def pump(pipe, logger: logging.Logger) -> None:
                 end = newline if complete else 8192
                 line = pending[:end]
                 logger.info(line.removesuffix("\r") if complete else line)
+                if on_line:
+                    on_line(line)
                 pending = pending[end + int(complete) :]
         pending += decoder.decode(b"", final=True)
         if pending:
@@ -216,10 +223,12 @@ def environment(service: Service, live: Path, store: Store | None = None) -> dic
 
 
 def command_for(service: Service) -> list[str]:
+    from .projects import base_python
+
     python = (
         str(service.environment_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
         if service.environment_dir
-        else sys.executable
+        else base_python()
     )
     return [python if part == "{python}" else part for part in service.command]
 
@@ -234,7 +243,10 @@ class Worker:
         generation: object,
         env: dict | None = None,
         service: Service | None = None,
+        observer=None,
     ):
+        # An observer reads output lines, e.g. to learn a tunnel's address.
+        self.observer = observer
         self.store, self.name, self.command, self.cwd = store, name, command, cwd
         self.generation, self.env = generation, env
         self.service = service
@@ -243,7 +255,8 @@ class Worker:
         self.process: subprocess.Popen | None = None
         self.thread: threading.Thread | None = None
         self.record: dict = {}
-        self.failures: list[float] = []
+        self.streak = 0
+        self.restarts = 0
         self.retry_at = 0.0
         self.crashed = False
         self.error = ""
@@ -260,6 +273,7 @@ class Worker:
             self.process
             and self.service
             and self.service.isolation == "process"
+            and self.service.resources.memory_mb
             and now >= self.limit_check_at
         ):
             self.limit_check_at = now + 2
@@ -275,15 +289,13 @@ class Worker:
             if self.thread:
                 self.thread.join(timeout=1)
             self.process = None
-            self.failures = [t for t in self.failures if now - t < 60] + [now]
-            self.retry_at = now + min(2 ** (len(self.failures) - 1), 10)
-            self.crashed = len(self.failures) > 5
-            self.logger.warning(
-                self.error + ("; crash limit reached" if self.crashed else "; restarting")
-            )
+            if now - self.started_at >= STABLE_SECONDS:
+                self.streak = 0
+            self.failed(now)
+        if self.process and self.streak and now - self.started_at >= STABLE_SECONDS:
+            self.streak, self.crashed, self.error = 0, False, ""
         if (
             self.process
-            or self.crashed
             or now < self.retry_at
             or (self.terminating and self.terminating.is_alive())
         ):
@@ -318,14 +330,34 @@ class Worker:
             self.metrics_at = 0.0
             write_json(self.store.home / "pids" / (self.name + ".json"), self.record)
             self.thread = threading.Thread(
-                target=pump, args=(self.process.stdout, self.logger), daemon=True
+                target=pump,
+                args=(self.process.stdout, self.logger, self.observer and self.observer.line),
+                daemon=True,
             )
             self.thread.start()
         except (OSError, psutil.Error) as error:
             self.error = f"Could not launch {self.command[0]}: {error}"
-            self.logger.error(self.error)
-            self.crashed = True
             self.process = None
+            # A missing program will not appear within seconds; retry slowly.
+            self.streak = max(self.streak, FAST_RETRIES)
+            self.failed(now)
+
+    def failed(self, now: float) -> None:
+        self.streak += 1
+        self.restarts += 1
+        self.crashed = self.streak > FAST_RETRIES
+        delay = (
+            min(30 * 2 ** (self.streak - FAST_RETRIES - 1), MAX_RETRY_SECONDS)
+            if self.crashed
+            else min(2 ** (self.streak - 1), 10)
+        )
+        self.retry_at = now + delay
+        if self.observer:
+            self.observer.reset()
+        self.logger.warning(
+            self.error
+            + (f"; keeps failing, next try in {delay} seconds" if self.crashed else "; restarting")
+        )
 
     def stop(self) -> None:
         if self.terminating:
@@ -364,17 +396,19 @@ class Worker:
 
     def status(self) -> dict:
         state = (
-            "crashed"
-            if self.crashed
-            else "running"
+            "running"
             if self.process and self.process.poll() is None
+            else "crashed"
+            if self.crashed
             else "restarting"
         )
         result = {
             "status": state,
             "generation": self.generation,
             "error": self.error,
-            "restarts": len(self.failures),
+            "restarts": self.restarts,
+            "failing": self.streak,
+            "retry_in": max(0, round(self.retry_at - time.monotonic())) if not self.process else 0,
             "pid": None,
             "cpu": 0.0,
             "memory": 0,
@@ -399,6 +433,8 @@ class Worker:
                 result.update(pid=process.pid, **self.metric_snapshot)
             except psutil.Error:
                 result["status"] = "restarting"
+        if self.observer:
+            result.update(self.observer.state())
         return result
 
 
@@ -419,7 +455,7 @@ def wait_service(
         if not running and status.get("status", "stopped") == "stopped":
             return
         if running and status.get("generation") == service.generation:
-            if status.get("restarts", 0):
+            if status.get("failing", 0):
                 raise SpeiiError(
                     f"{service.name} exited during startup. Inspect speiihos logs {service.name}."
                 )
@@ -428,12 +464,13 @@ def wait_service(
             if status.get("status") == "running" and (
                 not service.command or status.get("uptime", 0) >= 1
             ):
-                if service.full_domain:
+                if service.proxied:
                     infra = runtime.get("infrastructure", {})
+                    required = ("nginx", "cloudflared") if service.full_domain else ("nginx",)
                     if any(
                         infra.get(k, {}).get("status") == "crashed"
-                        or infra.get(k, {}).get("restarts", 0)
-                        for k in ("nginx", "cloudflared")
+                        or infra.get(k, {}).get("failing", 0)
+                        for k in required
                     ):
                         raise SpeiiError(
                             "Public routing failed to start. Inspect logs nginx and logs cloudflared."
@@ -441,8 +478,8 @@ def wait_service(
                     if any(
                         infra.get(k, {}).get("status") != "running"
                         or infra.get(k, {}).get("uptime", 0) < 1
-                        for k in ("nginx", "cloudflared")
-                    ) or not listening(store.settings().nginx_port):
+                        for k in required
+                    ) or not listening(service.local_port or store.settings().nginx_port):
                         time.sleep(0.15)
                         continue
                 if service.health:
