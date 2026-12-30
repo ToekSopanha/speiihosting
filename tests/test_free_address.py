@@ -105,12 +105,13 @@ def test_daemon_reports_public_sites_but_not_private_ones(
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    received = []
+    received, senders = [], set()
 
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             received.append(json.loads(body))
+            senders.add(self.headers["User-Agent"])
             self.send_response(204)
             self.end_headers()
 
@@ -145,6 +146,8 @@ def test_daemon_reports_public_sites_but_not_private_ones(
     assert "shared" in names and "secret" not in names  # private site never reported
     assert site["url"] == "https://calm-river-test.trycloudflare.com"
     assert report["version"] and report["install"]
+    # Cloudflare, where a relay can run, refuses a library's default name.
+    assert senders == {f"SpeiiHosting/{report['version']}"}
     # No report ever mentions the private site, its folder, or an IP address.
     for message in received:
         blob = json.dumps(message)

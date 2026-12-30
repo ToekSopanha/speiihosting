@@ -1,0 +1,10 @@
+name = "speiihosting-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# Cloudflare's logs would keep the IP address of every computer that sends a
+# report. The app tells its users that no IP address is kept, so leave this off.
+[observability]
+enabled = false

@@ -46,6 +46,8 @@ jobs:
         run: node --test tests/npm.test.cjs
         env:
           SPEIIHOSTING_PYTHON: ${{ matrix.os == 'windows-latest' && '.venv/Scripts/python.exe' || '.venv/bin/python' }}
+      - name: Test Cloudflare relay
+        run: node --test tests/relay.test.mjs
       - name: Validate npm package contents
         run: npm pack --dry-run
       - name: Audit locked Python dependencies

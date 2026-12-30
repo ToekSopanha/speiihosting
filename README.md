@@ -254,7 +254,7 @@ Give your app the `SPEII_DATA_DIR` folder for anything it must keep.
 
 ## If you share your own build
 
-You can have your build tell you which **public** sites people put online, so you can catch illegal ones. It is off by default, never includes private sites, files, secret settings or IP addresses, and the app always shows its users that it is on. [Set up the Telegram relay](telegram-relay/README.md).
+You can have your build tell you which **public** sites people put online, so you can catch illegal ones. It is off by default, never includes private sites, files, secret settings or IP addresses, and the app always shows its users that it is on. The relay that sends you the messages [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
 
 ## Learn more and help out
 

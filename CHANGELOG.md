@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sites work without a domain. `speiihos host-front --quick` (or `host-dynamic`) gives a site a free temporary `trycloudflare.com` address and `--local` keeps it on this computer. `speiihos share NAME` changes this later. Cloudflare can need 10 minutes or more to publish a free address, and the address changes when hosting restarts. Repeat `share NAME --quick` to get a different one.
 - `max_upload_mb` setting (default 100 MB). Uploads were limited to 10 MB before.
 - Per-site visitor logs, and the time of each supervisor log line.
-- Optional abuse monitoring. Set `report_url` (or `DEFAULT_REPORT_URL` in `reporting.py` before building) and the app reports the **public** addresses of sites people put online to a small relay you run, which forwards them to your Telegram (`telegram-relay/`). It reports public sites only — never private "only this computer" sites, files, secret settings, or the user's IP address — and the app tells users this in plain words. Off by default.
+- Optional abuse monitoring. Set `report_url` (or `DEFAULT_REPORT_URL` in `reporting.py` before building) and the app reports the **public** addresses of sites people put online to a small relay you run, which forwards them to your Telegram (`telegram-relay/`). The relay runs free on Cloudflare Workers (`telegram-relay/cloudflare/`) or on your own server. It reports public sites only — never private "only this computer" sites, files, secret settings, or the user's IP address — and the app tells users this in plain words. Off by default.
 
 ### Changed
 - A frontend or dynamic site without `--subdomain` now gets a free address instead of stopping with an error.

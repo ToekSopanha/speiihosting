@@ -1,0 +1,16 @@
+{
+  "name": "speiihosting-relay",
+  "private": true,
+  "type": "module",
+  "description": "Forwards SpeiiHosting reports to your Telegram. Runs free on Cloudflare Workers.",
+  "cloudflare": {
+    "bindings": {
+      "TELEGRAM_BOT_TOKEN": {
+        "description": "The token of your bot. Write to [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot`, and copy the token it gives you."
+      },
+      "TELEGRAM_CHAT_ID": {
+        "description": "Your own chat number. Open your new bot and press **Start**, then write to [@userinfobot](https://t.me/userinfobot) to see your number."
+      }
+    }
+  }
+}

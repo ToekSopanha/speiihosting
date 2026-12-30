@@ -180,10 +180,14 @@ def test_relay_forwards_reports_and_admits_failure(monkeypatch):
     url = f"http://127.0.0.1:{server.server_address[1]}/report"
     site = {"name": "shop", "type": "frontend", "url": "https://a.example", "api": "/api"}
     try:
-        assert reporting.Reporter.send(url, {"version": "1", "sites": [site | {"online": True}]})
-        assert "[online] frontend shop: https://a.example" in texts[0]
-        assert "API: https://a.example/api" in texts[0]
-        assert "127.0.0.1" not in texts[0]
+        report = {"version": "1", "system": "Windows 11", "install": "abc"}
+        assert reporting.Reporter.send(url, report | {"sites": [site | {"online": True}]})
+        # tests/relay.test.mjs expects the same message from the Cloudflare version.
+        assert texts[0] == (
+            "SpeiiHosting 1 on Windows 11\ninstall abc\n"
+            "[online] frontend shop: https://a.example\n"
+            "    API: https://a.example/api"
+        )
 
         def down(text):
             raise OSError("telegram is down")

@@ -139,7 +139,9 @@ class Reporter:
     def send(url: str, report: dict) -> bool:
         """Post one report. Never raises: reporting must not disturb hosting."""
         try:
-            with httpx.Client(timeout=8, trust_env=False) as client:
+            # Cloudflare turns away programs that only give a library's default name.
+            name = {"User-Agent": f"SpeiiHosting/{__version__}"}
+            with httpx.Client(timeout=8, trust_env=False, headers=name) as client:
                 response = client.post(url, json=report)
             return response.status_code < 400
         except (httpx.HTTPError, OSError, ValueError):

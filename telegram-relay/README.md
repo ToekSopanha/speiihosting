@@ -20,7 +20,12 @@ who installed the app could pull it out and take over your bot. So the token
 lives only here, on a server you control, and the app just posts to this
 server's URL.
 
-## Run it
+## Run it free on Cloudflare
+
+The easiest way: no server, and an address that never changes.
+[Follow these steps](cloudflare/README.md).
+
+## Run it on your own server
 
 1. In Telegram, message **@BotFather**, create a bot, and copy its token.
 2. Get your chat id (for example by messaging **@userinfobot**).
