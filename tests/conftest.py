@@ -1,3 +1,4 @@
+import os
 import random
 import socket
 
@@ -85,7 +86,6 @@ def free_port():
 @pytest.fixture
 def local_nginx(store):
     """A real Nginx on a private port, or a skip where none is installed."""
-    import os
     import shutil
 
     binary = os.environ.get("SPEII_TEST_NGINX") or shutil.which("nginx")
