@@ -117,3 +117,14 @@ def fake_cloudflared(store):
     )
     connector.chmod(0o700)
     return connector
+
+
+def pytest_runtest_logreport(report):
+    """Name a failed test on the GitHub run page, which anyone can read without the log."""
+    if report.failed and os.environ.get("GITHUB_ACTIONS"):
+        path, line, _ = report.location
+        reason = str(report.longreprtext)[-1500:]
+        for character, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+            reason = reason.replace(character, code)
+        title = report.nodeid.replace(",", " ").replace("::", " ")
+        print(f"\n::error file={path},line={(line or 0) + 1},title={title}::{reason}", flush=True)
