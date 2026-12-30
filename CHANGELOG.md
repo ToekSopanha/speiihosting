@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--json` works for `start`, `stop` and `restart`.
 
 ### Fixed
+- On Windows, saving could fail with "refused a file operation" while the app was reading the same file. Both now wait a moment and try again.
 - An unbuilt frontend project is no longer published as source code. Private files such as `.env`, keys and service-account files are never copied to a public site.
 - The first `host-front` runs the build command.
 - API routes such as `/api/uploads/photo.png` are no longer answered as missing static files.

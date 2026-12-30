@@ -95,7 +95,8 @@ def test_whole_life_of_a_bot(panel, store, tmp_path):
     job = panel.post(
         "/api/services/helper/env", json={"content": "TOKEN=second", "restart": True}
     ).json()
-    assert finish(panel, job)["status"] == "done"
+    result = finish(panel, job)
+    assert result["status"] == "done", result
     deadline = time.monotonic() + 10
     while "token second" not in panel.get("/api/services/helper/logs").json()["text"]:
         assert time.monotonic() < deadline

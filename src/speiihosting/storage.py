@@ -11,6 +11,22 @@ from pydantic import ValidationError
 
 from .config import Service, Settings, SpeiiError, upgrade_service, valid_name
 
+# Windows refuses to replace a file that another program is reading, and to open one
+# that is being replaced. Both last an instant, so they are worth another try.
+SHARES_FILES = os.name != "nt"
+PATIENCE_SECONDS = 3
+
+
+def patiently(action):
+    deadline = time.monotonic() + PATIENCE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if SHARES_FILES or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.005)
+
 
 def atomic_write(path: Path, data: str | bytes, *, durable: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -29,7 +45,7 @@ def atomic_write(path: Path, data: str | bytes, *, durable: bool = True) -> None
         # within the already-restricted parent directory (0o700 / Windows equiv).
         if os.name == "nt":
             os.chmod(name, 0o644)
-        os.replace(name, path)
+        patiently(lambda: os.replace(name, path))
         if durable and os.name != "nt":
             descriptor = os.open(path.parent, os.O_RDONLY)
             try:
@@ -47,7 +63,7 @@ def write_json(path: Path, value: object, *, durable: bool = True) -> None:
 
 def read_json(path: Path, default: object = None):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(patiently(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return default
     except (ValueError, OSError) as error:

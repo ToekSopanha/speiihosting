@@ -454,6 +454,10 @@ def handler(app: App, token: str, page: Path):
             length = self.headers.get("Content-Length", "0")
             if not length.isdigit() or int(length) > BODY_LIMIT:
                 self.close_connection = True
+                # Closing with unread data makes Windows drop the answer as well.
+                left = min(int(length), 64 * BODY_LIMIT) if length.isdigit() else 0
+                while left and (piece := self.rfile.read(min(left, 65536))):
+                    left -= len(piece)
                 return self.json(413, {"error": "That is too large."})
             raw = self.rfile.read(int(length))
             port = self.server.server_address[1]

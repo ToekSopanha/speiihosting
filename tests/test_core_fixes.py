@@ -1,6 +1,7 @@
 """Regressions found while reviewing 0.3.8 with real processes and a real Nginx."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from speiihosting import storage
 from speiihosting.config import Resources, Service, SpeiiError
 from speiihosting.manager import Manager
 from speiihosting.nginx import Nginx
@@ -267,3 +269,25 @@ def test_release_directories_survive_interrupted_new_service(store, tmp_path):
     release.candidate.mkdir()
     Manager(store).discard(release)
     assert [p.name for p in release.site.iterdir()] == ["data"]
+
+
+def test_saving_waits_while_windows_keeps_the_file_busy(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    storage.write_json(path, {"n": 1})
+    real, refusals = os.replace, [PermissionError(13, "busy"), PermissionError(13, "busy")]
+
+    def replace(source, target):
+        if refusals:
+            raise refusals.pop()
+        real(source, target)
+
+    monkeypatch.setattr(storage.os, "replace", replace)
+    monkeypatch.setattr(storage, "SHARES_FILES", False)
+    storage.write_json(path, {"n": 2})
+    assert storage.read_json(path) == {"n": 2} and not refusals
+    # Elsewhere, and after a while on Windows, a refusal is a real problem.
+    refusals.append(PermissionError(13, "not allowed"))
+    monkeypatch.setattr(storage, "SHARES_FILES", True)
+    with pytest.raises(PermissionError):
+        storage.write_json(path, {"n": 3})
+    assert [item.name for item in tmp_path.iterdir()] == ["state.json"]
