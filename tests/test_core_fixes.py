@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 
 import httpx
+import psutil
 import pytest
 
 from speiihosting import storage
@@ -291,3 +292,26 @@ def test_saving_waits_while_windows_keeps_the_file_busy(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         storage.write_json(path, {"n": 3})
     assert [item.name for item in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_a_helper_that_ends_does_not_make_its_project_look_broken(store, tmp_path, monkeypatch):
+    helper = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    gone = psutil.Process(helper.pid)
+    helper.communicate(b"\n")
+    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive=False: [gone])
+    service = Service(name="busy", type="bot", source=tmp_path, resources=Resources(memory_mb=32))
+    command = [sys.executable, "-c", "import time; x = b'x' * 2**26; time.sleep(60)"]
+    worker = Worker(store, "busy", command, tmp_path, 1, service=service)
+    try:
+        worker.tick()
+        status = worker.status()
+        assert status["status"] == "running" and status["memory"] > 0
+        # The memory limit still works while helpers come and go.
+        deadline = time.monotonic() + 10
+        while not worker.terminating and time.monotonic() < deadline:
+            worker.limit_check_at = 0
+            worker.tick()
+            time.sleep(0.05)
+        assert worker.terminating
+    finally:
+        worker.stop()

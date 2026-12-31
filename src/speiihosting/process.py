@@ -233,6 +233,15 @@ def command_for(service: Service) -> list[str]:
     return [python if part == "{python}" else part for part in service.command]
 
 
+def still_running(processes, read):
+    """Read from each process, leaving out helpers that end while we look."""
+    for process in processes:
+        try:
+            yield read(process)
+        except psutil.Error:
+            pass
+
+
 class Worker:
     def __init__(
         self,
@@ -279,7 +288,8 @@ class Worker:
             self.limit_check_at = now + 2
             try:
                 parent = self.metrics or psutil.Process(self.process.pid)
-                total = sum(p.memory_info().rss for p in [parent, *parent.children(recursive=True)])
+                tree = [parent, *parent.children(recursive=True)]
+                total = sum(still_running(tree, lambda p: p.memory_info().rss))
                 if total > self.service.resources.memory_mb * 1024 * 1024:
                     self.request_restart("Memory limit exceeded")
             except (psutil.Error, OSError):
@@ -426,8 +436,8 @@ class Worker:
                     self.metric_children = current
                     targets = [process, *current.values()]
                     self.metric_snapshot = {
-                        "memory": sum(p.memory_info().rss for p in targets),
-                        "cpu": sum(p.cpu_percent() for p in targets),
+                        "memory": sum(still_running(targets, lambda p: p.memory_info().rss)),
+                        "cpu": sum(still_running(targets, lambda p: p.cpu_percent())),
                     }
                     self.metrics_at = now
                 result.update(pid=process.pid, **self.metric_snapshot)

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -35,12 +36,15 @@ def test_download_manifest_and_ci_actions_are_pinned():
     for asset in [manifest["nginx_windows"], *manifest["cloudflared"]["assets"].values()]:
         assert re.fullmatch("[a-f0-9]{64}", asset["sha256"])
         assert "/latest/" not in asset["url"]
-    workflow = (Path(__file__).parents[1] / ".github/workflows/ci.yml").read_text()
-    actions = re.findall(r"uses: ([^\s]+)", workflow)
-    assert actions and all(
-        re.fullmatch(r"[\w-]+/[\w-]+@[a-f0-9]{40}", action) for action in actions
-    )
-    assert "contents: read" in workflow
+    github = Path(__file__).parents[1] / ".github"
+    lock = json.loads((github / "actions-lock.json").read_text())
+    pinned = {f"{name}@{entry['commit']}" for name, entry in lock.items()}
+    for path in (github / "workflows").glob("*.yml"):
+        workflow = path.read_text()
+        actions = set(re.findall(r"uses: ([^\s]+)", workflow))
+        assert actions and actions <= pinned, path.name
+        assert "contents: read" in workflow
+    workflow = (github / "workflows/ci.yml").read_text()
     assert "pip-audit" in workflow and "--locked" in workflow
 
 

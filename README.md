@@ -11,7 +11,7 @@ No server to rent, no router to set up, no open ports.
 
 <a href="https://github.com/ToekSopanha/speiihosting/releases/latest"><img src="assets/download.svg" width="396" alt="Download for Windows"></a>
 
-Free and open source. On a Mac or Linux, [install it from the source](#macos-and-linux).
+Free and open source. There is also [an app for Ubuntu](#ubuntu). On a Mac or another Linux, [install it from the source](#macos-and-other-linux).
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-43953a.svg)](LICENSE)
 [![Python 3.10 or newer](https://img.shields.io/badge/python-3.10+-43953a.svg)](https://www.python.org/downloads/)
@@ -81,7 +81,22 @@ Windows may show a blue "Windows protected your PC" box, because the installer i
 
 Uninstalling removes the app and keeps your projects and their data.
 
-### macOS and Linux
+### Ubuntu
+
+Works on Ubuntu 22.04 and newer, with an Intel or AMD processor.
+
+1. **[Download the package](https://github.com/ToekSopanha/speiihosting/releases/latest)**: the file named `SpeiiHosting-…-ubuntu-amd64.deb`.
+2. Install it from the folder you saved it in:
+
+   ```sh
+   sudo apt install ./SpeiiHosting-*-ubuntu-amd64.deb
+   ```
+
+3. Open **SpeiiHosting** from your apps and choose your project folder.
+
+It brings Python, Nginx and cloudflared too, and JavaScript projects also need [Node.js](https://nodejs.org). To update, install the newer file the same way; your sites start again by themselves. `sudo apt remove speii-hosting` removes the app and keeps your projects and their data.
+
+### macOS and other Linux
 
 You need Python 3.10 or newer, [Node.js](https://nodejs.org) and, on a Mac, [Homebrew](https://brew.sh).
 

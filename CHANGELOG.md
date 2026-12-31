@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Desktop app for Windows (`desktop/`). Choose or drop a project folder, follow the build, share the address, read logs, edit secret settings, update, go back to the previous version and remove projects without a console. The installer includes Python, Nginx and cloudflared. Projects stay online after the window is closed.
+- Desktop app for Ubuntu 22.04 and newer, as a `.deb` package with Python, Nginx and cloudflared inside. Updating it starts your sites again; removing it keeps your projects. GitHub builds and tests it whenever the app changes.
 - New logo: pixel-art mustard greens (ស្ពៃ, *spei*), used for the app, the installer and the control panel.
 - New README with an introduction, a recording of the app and animated pixel art (`assets/draw.py`).
 - `speiihos app` opens the same control panel in a browser. It listens on this computer only and needs a random key that changes each time.
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--json` works for `start`, `stop` and `restart`.
 
 ### Fixed
+- A healthy project no longer shows "restarting" for a moment when one of its helper programs ends while the app measures memory.
 - On Windows, saving could fail with "refused a file operation" while the app was reading the same file. Both now wait a moment and try again.
 - An unbuilt frontend project is no longer published as source code. Private files such as `.env`, keys and service-account files are never copied to a public site.
 - The first `host-front` runs the build command.

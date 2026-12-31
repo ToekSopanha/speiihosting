@@ -84,9 +84,9 @@ def add_python(cache: Path) -> None:
         file.unlink()
 
 
-def add_packages() -> None:
-    install = ["uv", "pip", "install", "--quiet", "--target", PACKAGES]
-    install += ["--python-version", PYTHON_VERSION, "--python-platform", "x86_64-pc-windows-msvc"]
+def add_packages(folder: Path = PACKAGES, platform: str = "x86_64-pc-windows-msvc") -> None:
+    install = ["uv", "pip", "install", "--quiet", "--target", folder]
+    install += ["--python-version", PYTHON_VERSION, "--python-platform", platform]
     locked = PAYLOAD / "requirements.txt"
     locked.write_text(
         run("uv", "export", "--quiet", "--locked", "--no-dev", "--no-emit-project"),
@@ -95,13 +95,13 @@ def add_packages() -> None:
     run(*install, "--require-hashes", "--only-binary", ":all:", "-r", locked)
     locked.unlink()
     # Build from a clean copy: setuptools would ship stale files left in build/.
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as clean:
         for name in ("pyproject.toml", "README.md", "LICENSE"):
-            shutil.copy2(ROOT / name, folder)
+            shutil.copy2(ROOT / name, clean)
         ignored = shutil.ignore_patterns("__pycache__", "*.egg-info")
-        shutil.copytree(ROOT / "src", Path(folder) / "src", ignore=ignored)
-        run(*install, "--no-deps", "--reinstall", folder)
-    if not (PACKAGES / "speiihosting/webui/index.html").is_file():
+        shutil.copytree(ROOT / "src", Path(clean) / "src", ignore=ignored)
+        run(*install, "--no-deps", "--reinstall", clean)
+    if not (folder / "speiihosting/webui/index.html").is_file():
         raise SystemExit("The control panel is missing from the package.")
 
 

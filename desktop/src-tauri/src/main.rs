@@ -92,6 +92,11 @@ fn call(window: &WebviewWindow, function: &str, argument: &str) {
 }
 
 fn main() {
+    // Some graphics drivers on Linux show an empty window with this renderer.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {

@@ -18,11 +18,19 @@
     "publisher": "SpeiiHosting",
     "category": "DeveloperTool",
     "shortDescription": "Put your website online from your own computer",
+    "longDescription": "Choose a project folder, press one button and share the link. SpeiiHosting builds your website, app, API or bot, keeps it running, and connects it through Cloudflare. Python, Nginx and cloudflared are included.",
     "copyright": "MIT License",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico", "installerHooks": "windows/hooks.nsh" }
+    },
+    "linux": {
+      "deb": {
+        "section": "web",
+        "preRemoveScript": "linux/prerm.sh",
+        "postInstallScript": "linux/postinst.sh"
+      }
     }
   }
 }
