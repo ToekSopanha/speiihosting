@@ -298,7 +298,13 @@ def test_a_helper_that_ends_does_not_make_its_project_look_broken(store, tmp_pat
     helper = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
     gone = psutil.Process(helper.pid)
     helper.communicate(b"\n")
-    monkeypatch.setattr(psutil.Process, "children", lambda self, recursive=False: [gone])
+    children = psutil.Process.children
+    # Keep the real ones: on Windows the program itself is a child of a launcher.
+    monkeypatch.setattr(
+        psutil.Process,
+        "children",
+        lambda self, recursive=False: [gone, *children(self, recursive=recursive)],
+    )
     service = Service(name="busy", type="bot", source=tmp_path, resources=Resources(memory_mb=32))
     command = [sys.executable, "-c", "import time; x = b'x' * 2**26; time.sleep(60)"]
     worker = Worker(store, "busy", command, tmp_path, 1, service=service)
