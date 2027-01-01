@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.5.1] - 2027-01-02
 
 ### Changed
 - **New license.** SpeiiHosting is now under the PolyForm Shield License 1.0.0. Using it stays free, also for a business, and the code stays public, but nobody may use it to offer a competing product. Version 0.5.0 and older stay under the MIT License. The name and logo have [their own rules](NAME_AND_LOGO.md).
