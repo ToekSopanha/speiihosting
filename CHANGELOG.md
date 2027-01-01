@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.4.0] - 2026-12-30
+## [0.4.0] - 2027-01-01
 
 ### Added
 - Desktop app for Windows (`desktop/`). Choose or drop a project folder, follow the build, share the address, read logs, edit secret settings, update, go back to the previous version and remove projects without a console. The installer includes Python, Nginx and cloudflared. Projects stay online after the window is closed.

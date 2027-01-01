@@ -13,8 +13,13 @@ from speiihosting.projects import copy_source
 
 APP = """import os, sqlite3, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import TCPServer
 VERSION = "v1"
 os.makedirs("uploads", exist_ok=True)
+class Server(HTTPServer):
+    def server_bind(self):  # Without looking up this computer's name, which can hang.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         database = sqlite3.connect("app.db")
@@ -35,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def log_message(self, *values): pass
-HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
+Server(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
 """
 
 
