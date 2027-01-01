@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type State } from "./api";
-import { Copy, Notice, useAction } from "./parts";
+import { Copy, Notice, Told, useAction } from "./parts";
 
 function Toggle(props: { title: string; hint: string; value: boolean; onChange: (value: boolean) => Promise<unknown> }) {
   const { error, busy, run } = useAction();
@@ -158,16 +158,8 @@ export function Settings({ state, refresh }: { state: State; refresh: () => Prom
       <Domain state={state} refresh={refresh} />
       {state.settings.reporting && (
         <section>
-          <h2>Usage reports</h2>
-          <p>
-            This copy tells <b>{state.settings.reporting}</b> about the sites you put online, so its developer can check
-            for abuse. A report has each public site's name, type, address, API path, status and start date, with the app
-            version, your system version and a random ID for this computer.
-          </p>
-          <p className="soft">
-            Sites set to "Only this computer" are never reported. Reports do not contain your files, secret settings or
-            IP address.
-          </p>
+          <h2>Rules</h2>
+          <Told />
         </section>
       )}
       <section>

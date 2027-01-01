@@ -1147,7 +1147,7 @@ SpeiiHosting live staging:
   ├── live/                ← Production runs from here
   ├── previous/            ← Last working version (for rollback)
   ├── candidate/           ← New version during deployment
-  └── data/                ← Persistent files (uploads, DBs)
+  └── data/                ← The SPEII_DATA_DIR folder
 ```
 
 ### Step-by-Step: Deploying Updates
@@ -1236,6 +1236,9 @@ speiihos verify portfolio
 # Something wrong? Rollback immediately
 speiihos rollback portfolio
 ```
+
+The older code runs with your newest database and uploads. Only after
+`deploy --reset-data` does it bring the old ones back.
 
 **Rollback Process:**
 ```

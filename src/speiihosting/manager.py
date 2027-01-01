@@ -5,7 +5,7 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import cloudflare
+from . import blocks, cloudflare, saved
 from .config import HealthCheck, Resources, Service, SpeiiError, upgrade_service, valid_domain
 from .isolation import adapter
 from .nginx import Nginx
@@ -27,6 +27,9 @@ from .transactions import Phase, Transaction, check_budget, recover
 
 # Loopback listeners for sites without a domain start here.
 LOCAL_PORTS = 41000
+# Folders of a site that outlive it: SPEII_DATA_DIR, and what its app had saved
+# next to its code when it was removed.
+SAVED = ("data", "kept")
 
 
 class Manager:
@@ -34,6 +37,8 @@ class Manager:
         self.store = store
         # Reports "prepare", "start" and "address" to the graphical app.
         self.progress = progress or (lambda step: None)
+        # What the user should know about a finished step.
+        self.notes: list[str] = []
 
     @contextmanager
     def lock(self):
@@ -55,7 +60,12 @@ class Manager:
         return f"{subdomain}.{root}"
 
     def stage(
-        self, service: Service, release: Release, build_front: bool = False, install: bool = True
+        self,
+        service: Service,
+        release: Release,
+        build_front: bool = False,
+        install: bool = True,
+        fresh: bool = False,
     ) -> None:
         """Prepare a candidate. Runs outside the registry lock; builds can take minutes."""
         if release.candidate.exists():
@@ -98,6 +108,7 @@ class Manager:
                 service.framework = "container"
             else:
                 prepare(service, release.candidate, release.site, log, install)
+            saved.record(release.candidate, fresh)
         check_budget(self.store, release.site)
 
     def routing(
@@ -158,15 +169,19 @@ class Manager:
             raise SpeiiError("That hostname already belongs to another service.")
 
     def discard(self, release: Release) -> None:
-        """Drop everything a failed new service left behind, except its saved data."""
+        """Drop everything a failed or removed service left behind, except its saved data."""
         if not release.site.exists():
             return
-        data = release.site / "data"
-        if not data.exists() or not any(data.iterdir()):
+        keep = [
+            path
+            for path in (release.site / name for name in SAVED)
+            if path.is_dir() and any(path.iterdir())
+        ]
+        if not keep:
             shutil.rmtree(release.site)
             return
         for path in release.site.iterdir():
-            if path != data:
+            if path not in keep:
                 if path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
                 else:
@@ -206,6 +221,8 @@ class Manager:
         if share and subdomain is not None:
             raise SpeiiError("Choose either a domain or the free address, not both.")
         chosen = project_name(source, name or (subdomain if subdomain != "@" else None), port)
+        if share == "quick" or subdomain is not None or kind == "bot":
+            blocks.require_allowed(self.store, chosen, kind)
         with self.store.service_lock(chosen):
             with self.lock():
                 old = self.store.services()
@@ -233,7 +250,7 @@ class Manager:
                     raise SpeiiError(f"{service.name} already exists; use deploy or choose --name.")
                 site = self.store.site(service.name)
                 if site.exists() and (
-                    not reuse_data or any(path.name != "data" for path in site.iterdir())
+                    not reuse_data or any(path.name not in SAVED for path in site.iterdir())
                 ):
                     raise SpeiiError(
                         f"Saved data exists for {service.name}; inspect it and use --reuse-data to attach it."
@@ -286,6 +303,7 @@ class Manager:
                 self.progress("prepare")
                 if not existing:
                     self.stage(service, release, build_front=build_front, install=install)
+                    self.restore(service, release)
                 self.progress("start")
                 with self.lock():
                     self.activate(service, release, frontend if kind == "backend" else None)
@@ -340,6 +358,27 @@ class Manager:
             raise
         if not service.external:
             transaction.finish()
+            if service.type != "frontend" and (release.site / "kept").exists():
+                shutil.rmtree(release.site / "kept")
+
+    def restore(self, service: Service, release: Release) -> None:
+        """Give a project that is hosted again what it had saved before it was removed."""
+        kept = release.site / "kept"
+        if service.type == "frontend" or not kept.is_dir():
+            return
+        names = sorted(saved.saved(kept))
+        saved.carry(kept, release.candidate)
+        self.notes.append(f"{service.name} has its saved files back: {saved.sentence(names)}.")
+
+    def keep_saved(self, release: Release) -> list[str]:
+        """Move on with the newest database and uploads. Call this while the app is stopped."""
+        needed = saved.size(release.live)
+        if shutil.disk_usage(release.site).free < needed + 128 * 1024 * 1024:
+            raise SpeiiError(
+                "Not enough free disk space to update. The files your app saved need "
+                f"{needed // 1_000_000 + 1} MB for a second copy."
+            )
+        return saved.carry(release.live, release.candidate)
 
     def bind(self, service: Service) -> None:
         settings = self.store.settings()
@@ -374,6 +413,8 @@ class Manager:
             original = self.store.resolve(identifier)
             if original.type not in {"frontend", "dynamic"} and not original.proxied:
                 raise SpeiiError("Only websites and web apps can have an address. Link an API.")
+            if mode != "local":
+                blocks.require_allowed(self.store, original.name)
             self.require("nginx", *([] if mode == "local" else ["cloudflared"]))
             service = original.model_copy(deep=True)
             # Asking for a free address again gives a new one: another port makes the
@@ -412,11 +453,18 @@ class Manager:
             return service
 
     def deploy(
-        self, identifier: str | None, install: bool = True, rollback: bool = False
+        self,
+        identifier: str | None,
+        install: bool = True,
+        rollback: bool = False,
+        reset_data: bool = False,
     ) -> Service:
+        """Replace the code. What the app saved next to it stays, unless reset_data."""
         with self.store.service_lock(self.store.resolve(identifier).name):
             with self.lock():
                 original = self.store.resolve(identifier)
+                if original.type == "bot":
+                    blocks.require_allowed(self.store, original.name, "bot")
                 if original.external:
                     raise SpeiiError(
                         "External services are managed by their owner and cannot be deployed."
@@ -434,10 +482,15 @@ class Manager:
                 release = Release(self.store.site(service.name))
             self.progress("prepare")
             try:
+                keep = service.type != "frontend" and not reset_data
                 if rollback:
-                    self.stage_previous(service, release)
+                    # Going back from a release that started over brings the old data back.
+                    keep = keep and not saved.is_fresh(release.live)
+                    self.stage_previous(service, release, keep)
                 else:
-                    self.stage(service, release, build_front=True, install=install)
+                    self.stage(
+                        service, release, build_front=True, install=install, fresh=reset_data
+                    )
             except BaseException:
                 if release.candidate.exists():
                     shutil.rmtree(release.candidate)
@@ -445,9 +498,16 @@ class Manager:
                 raise
             self.progress("start")
             with self.lock():
-                return self.promote(service, release)
+                unused = self.promote(service, release, keep)
+            if unused and not rollback:
+                self.notes.append(
+                    f"{service.name} kept what it had saved in {saved.sentence(unused)}. "
+                    "The one in your project folder was not used. "
+                    "Run speiihos deploy --reset-data to use it."
+                )
+            return service
 
-    def stage_previous(self, service: Service, release: Release) -> None:
+    def stage_previous(self, service: Service, release: Release, keep: bool) -> None:
         if not release.previous.exists():
             raise SpeiiError("There is no previous release to roll back to.")
         metadata = read_json(release.site / "previous.json", None)
@@ -471,10 +531,15 @@ class Manager:
         if release.candidate.exists():
             shutil.rmtree(release.candidate)
         shutil.copytree(release.previous, release.candidate, symlinks=True)
+        if keep:
+            saved.prepare_rollback(release.candidate)
         check_budget(self.store, release.site)
 
-    def promote(self, service: Service, release: Release) -> Service:
-        """Swap in a prepared release. The caller holds the registry lock."""
+    def promote(self, service: Service, release: Release, keep: bool) -> list[str]:
+        """Swap in a prepared release. The caller holds the registry lock.
+
+        Returns the changed project files that saved ones replaced.
+        """
         old = self.store.services()
         original = old.get(service.name)
         if original is None:
@@ -503,6 +568,7 @@ class Manager:
             transaction.phase(Phase.PROMOTING)
             if original.status == "running" and original.command:
                 self.pause(original, services)
+            unused = self.keep_saved(release) if keep else []
             release.promote()
             service.generation = services[service.name].generation + 1
             services[service.name] = service
@@ -526,7 +592,7 @@ class Manager:
         transaction.phase(Phase.COMMITTED)
         transaction.finish()
         self.cleanup_environments(service)
-        return service
+        return unused
 
     def release_configuration(self, original: Service) -> Service:
         from .project_config import load
@@ -565,6 +631,8 @@ class Manager:
         with self.lock():
             old = self.store.services()
             service = self.store.resolve(identifier)
+            if service.type == "bot" and action != "stop":
+                blocks.require_allowed(self.store, service.name, "bot")
             service.status = "stopped" if action == "stop" else "running"
             service.public_verified = False
             service.generation += 1
@@ -619,16 +687,12 @@ class Manager:
                 raise
             site = self.store.site(service.name)
             if site.exists():
-                data = site / "data"
-                if purge_data or not data.exists() or not any(data.iterdir()):
+                if purge_data:
                     shutil.rmtree(site)
                 else:
-                    for path in site.iterdir():
-                        if path != data:
-                            if path.is_dir() and not path.is_symlink():
-                                shutil.rmtree(path)
-                            else:
-                                path.unlink()
+                    if service.type != "frontend":
+                        saved.put_aside(site / "live", site / "kept")
+                    self.discard(Release(site))
             for kind in ("log", "build.log", "tunnel.log", "access.log"):
                 for path in (self.store.home / "logs").glob(f"{service.name}.{kind}*"):
                     path.unlink()

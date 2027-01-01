@@ -33,10 +33,11 @@ DOWNLOADS = {
         "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
     ),
     "cloudflared-license": (
-        "https://raw.githubusercontent.com/cloudflare/cloudflared/2026.10.1/LICENSE",
+        "https://raw.githubusercontent.com/cloudflare/cloudflared/2026.12.2/LICENSE",
         "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
     ),
 }
+NPM_UNUSED = ("docs", "man")
 # Desktop toolkits that a hosted service never opens.
 UNUSED = ["tcl", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "Lib/lib2to3"]
 
@@ -121,6 +122,25 @@ def add_servers(cache: Path) -> None:
     shutil.rmtree(target / "nginx/contrib")
 
 
+def add_node(cache: Path) -> None:
+    """Students should not have to install Node.js before their first React site."""
+    pinned = json.loads((ROOT / "src/speiihosting/binaries.json").read_text(encoding="utf-8"))
+    name = f"node-v{pinned['node']['version']}-win-x64"
+    asset = pinned["node"]["assets"][f"{name}.zip"]
+    target = PYTHON / "speii-bin"
+    wanted = ("node.exe", "npm", "npm.cmd", "npx", "npx.cmd", "LICENSE")
+    with zipfile.ZipFile(io.BytesIO(fetch(asset["url"], asset["sha256"], cache))) as archive:
+        members = [f"{name}/{file}" for file in wanted]
+        members += [
+            member
+            for member in archive.namelist()
+            if member.startswith(f"{name}/node_modules/npm/")
+            and not member.startswith(tuple(f"{name}/node_modules/npm/{x}/" for x in NPM_UNUSED))
+        ]
+        archive.extractall(target, members)
+    (target / name).rename(target / "node")
+
+
 def bundle(target: str) -> Path:
     version = (ROOT / "VERSION").read_text().strip()
     resources = {"../payload/python/": "speii-core/"}
@@ -154,10 +174,11 @@ def main() -> None:
     options = parser.parse_args()
     print("Building the control panel")
     run("npm", "run", "ui", cwd=DESKTOP)
-    print("Collecting Python, packages and servers")
+    print("Collecting Python, packages, servers and Node.js")
     add_python(options.cache)
     add_packages()
     add_servers(options.cache)
+    add_node(options.cache)
     print("Building the installer")
     result = bundle(options.target)
     digest = hashlib.sha256(result.read_bytes()).hexdigest()

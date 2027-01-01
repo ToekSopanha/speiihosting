@@ -173,6 +173,8 @@ def ensure_daemon(store: Store) -> None:
         return
     env = safe_environment()
     env["SPEIIHOSTING_HOME"] = str(store.home)
+    if "SPEIIHOSTING_REPORT_URL" in os.environ:
+        env["SPEIIHOSTING_REPORT_URL"] = os.environ["SPEIIHOSTING_REPORT_URL"]
     subprocess.Popen(
         [sys.executable, "-m", "speiihosting.daemon"],
         stdin=subprocess.DEVNULL,

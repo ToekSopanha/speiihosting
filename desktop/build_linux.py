@@ -19,7 +19,17 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from build_windows import DESKTOP, DOWNLOADS, PAYLOAD, ROOT, add_packages, cargo_target, fetch, run
+from build_windows import (
+    DESKTOP,
+    DOWNLOADS,
+    NPM_UNUSED,
+    PAYLOAD,
+    ROOT,
+    add_packages,
+    cargo_target,
+    fetch,
+    run,
+)
 
 PYTHON = PAYLOAD / "python"
 LIBRARY = PYTHON / "lib/python3.12"
@@ -40,8 +50,8 @@ MACHINES = {
 }
 # Checked against the signature of the Nginx release manager as well.
 NGINX = (
-    "https://nginx.org/download/nginx-1.30.6.tar.gz",
-    "3cf46f5ed7504d460125866b7bea99fb357f31d887e2e63b35503310e9b8b6c8",
+    "https://nginx.org/download/nginx-1.30.9.tar.gz",
+    "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039",
 )
 # Desktop toolkits and developer files that a hosted service never opens.
 UNUSED = ["lib/pkgconfig", "lib/python3.12/idlelib", "lib/python3.12/tkinter"]
@@ -111,6 +121,32 @@ def add_servers(debian: str, cache: Path) -> None:
         shutil.copy2(f"/usr/share/doc/{library}/copyright", SERVERS / f"{library}-LICENSE.txt")
 
 
+def add_node(debian: str, cache: Path) -> None:
+    pinned = json.loads((ROOT / "src/speiihosting/binaries.json").read_text(encoding="utf-8"))
+    processor = {"amd64": "x64", "arm64": "arm64"}[debian]
+    name = f"node-v{pinned['node']['version']}-linux-{processor}"
+    asset = pinned["node"]["assets"][f"{name}.tar.xz"]
+    npm = f"{name}/lib/node_modules/npm/"
+    unused = tuple(f"{npm}{folder}/" for folder in NPM_UNUSED)
+    with tarfile.open(fileobj=io.BytesIO(fetch(asset["url"], asset["sha256"], cache))) as archive:
+        wanted = [
+            item
+            for item in archive
+            if item.name in (f"{name}/bin/node", f"{name}/LICENSE")
+            or (item.name.startswith(npm) and not item.name.startswith(unused))
+        ]
+        archive.extractall(SERVERS, wanted, filter="data")
+    (SERVERS / name).rename(SERVERS / "node")
+    # The package stores links as copies, and a copied npm cannot find its own files.
+    for command in ("npm", "npx"):
+        script = SERVERS / "node/bin" / command
+        script.write_text(
+            '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\n'
+            f'exec "$here/node" "$here/../lib/node_modules/npm/bin/{command}-cli.js" "$@"\n'
+        )
+        script.chmod(0o755)
+
+
 def bundle(target: str, debian: str) -> Path:
     version = (ROOT / "VERSION").read_text().strip()
     # The installed files belong to root, so Python cannot save compiled code later.
@@ -146,8 +182,9 @@ def main() -> None:
     print("Collecting Python and packages")
     add_python(target, digest, options.cache)
     add_packages(LIBRARY / "site-packages", target.replace("unknown-linux-gnu", "manylinux_2_28"))
-    print("Building Nginx")
+    print("Building Nginx and adding Node.js")
     add_servers(debian, options.cache)
+    add_node(debian, options.cache)
     print("Building the package")
     result = bundle(target, debian)
     digest = hashlib.sha256(result.read_bytes()).hexdigest()

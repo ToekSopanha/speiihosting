@@ -18,7 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sites work without a domain. `speiihos host-front --quick` (or `host-dynamic`) gives a site a free temporary `trycloudflare.com` address and `--local` keeps it on this computer. `speiihos share NAME` changes this later. Cloudflare can need 10 minutes or more to publish a free address, and the address changes when hosting restarts. Repeat `share NAME --quick` to get a different one.
 - `max_upload_mb` setting (default 100 MB). Uploads were limited to 10 MB before.
 - Per-site visitor logs, and the time of each supervisor log line.
-- Optional abuse monitoring. Set `report_url` (or `DEFAULT_REPORT_URL` in `reporting.py` before building) and the app reports the **public** addresses of sites people put online to a small relay you run, which forwards them to your Telegram (`telegram-relay/`). The relay runs free on Cloudflare Workers (`telegram-relay/cloudflare/`) or on your own server. It reports public sites only — never private "only this computer" sites, files, secret settings, or the user's IP address — and the app tells users this in plain words. Off by default.
+- Abuse monitoring. The app reports the **public** sites people put online to the developer's relay, `relay.sopanha.digital`, which forwards them to Telegram (`telegram-relay/`) with the page title, what happened, the computer's model, an approximate location and a button that opens the site. In your own build, change `DEFAULT_REPORT_URL` in `reporting.py`, or leave it empty to send no reports. The relay runs free on Cloudflare Workers (`telegram-relay/cloudflare/`) or on your own server. It never reports private "only this computer" sites, files or secret settings, and the app tells users this in plain words.
+- The developer is told once about each new or updated install, with its IP address, approximate place, system and computer model. One line on the first screen says so, [RULES.md](RULES.md#what-the-app-tells-its-developer) has the full list, and nothing is sent before the user presses **Continue**.
+
+- Node.js 24 is included in the Windows and Ubuntu apps, so React, Next.js and Express projects work without installing anything. A Node.js that is already on the computer is used first.
+- Python projects without a `requirements.txt` work: the well-known packages their code uses, such as Flask, Django or python-telegram-bot, are installed from a fixed list. Other names are never installed; the build log tells you to add them yourself.
+- The Cloudflare relay can send users, projects and security alerts to three topics of a Telegram group, tells you about each new user once, and asks you to look at sites with words that scams often use.
+- Bots are reported too, with the public @name of a Telegram bot. The bot's token is used only on its owner's computer to look that up.
+- Block buttons in Telegram. The developer can turn off one public site or bot, or all of them on one computer, when they break [the rules](RULES.md). A site only loses its public address and still works on that computer; a bot stops. Files stay. The app says why and how to ask about a mistake. An unblocked site comes back by itself. Needs the Cloudflare relay.
+
+### Security
+- Nginx 1.30.9 and cloudflared 2026.12.2 are included. Nginx fixed several security holes after 1.30.6.
+- The relay accepts button presses only from Telegram and only from the developer's own chat, refuses very large reports, and limits how many reports one sender can make.
+- The desktop window opens only its own control page, and no other program's page on this computer.
 
 ### Changed
 - A frontend or dynamic site without `--subdomain` now gets a free address instead of stopping with an error.
@@ -29,7 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--json` works for `start`, `stop` and `restart`.
 
 ### Fixed
+- **Updating a project no longer empties its database.** A database file or an uploads folder next to the app's code was replaced by the copy in the project folder at every update, and was gone after the second one. Both now stay through updates, going back a version, and removing and adding the project again. `speiihos deploy NAME --reset-data`, or **Reset saved data** in the app, starts again with the files in the project folder, and going back a version undoes that.
 - A healthy project no longer shows "restarting" for a moment when one of its helper programs ends while the app measures memory.
+- A `requirements.txt` saved by PowerShell (UTF-16) is understood when the app looks at a project.
 - On Windows, saving could fail with "refused a file operation" while the app was reading the same file. Both now wait a moment and try again.
 - An unbuilt frontend project is no longer published as source code. Private files such as `.env`, keys and service-account files are never copied to a public site.
 - The first `host-front` runs the build command.

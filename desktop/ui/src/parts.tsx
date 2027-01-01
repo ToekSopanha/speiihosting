@@ -136,3 +136,16 @@ export function Confirm(props: {
     </dialog>
   );
 }
+
+/** One line about what this copy tells its developer. RULES.md has the full list: keep both true. */
+export function Told() {
+  return (
+    <p className="soft">
+      To stop illegal sites, the developer sees your IP address, approximate location, computer model, and the sites and
+      bots you put online.{" "}
+      <button type="button" className="link" onClick={() => void api.open("told")}>
+        Read more
+      </button>
+    </p>
+  );
+}

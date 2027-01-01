@@ -1,0 +1,213 @@
+[
+  {
+    "about": "a new site, with another one already online",
+    "where": "🇰🇭 Phnom Penh, Cambodia",
+    "report": {
+      "version": "0.4.0",
+      "system": "Windows 11",
+      "install": "3f9a1c0b7d2e4a58",
+      "sites": [
+        {
+          "name": "coffee-shop",
+          "type": "frontend",
+          "framework": "custom",
+          "title": "Coffee & Cake <Phnom Penh>",
+          "url": "https://calm-river.trycloudflare.com",
+          "api": "/api",
+          "online": true,
+          "since": "2027-01-01T08:00:00+00:00",
+          "event": "new"
+        },
+        {
+          "name": "blog",
+          "type": "dynamic",
+          "framework": "Next.js",
+          "title": null,
+          "url": "https://blog.example.com",
+          "api": null,
+          "online": true,
+          "since": "2026-11-20T08:00:00+00:00",
+          "event": "same"
+        }
+      ],
+      "computer": "ASUS TUF Gaming A15"
+    },
+    "text": "<b>🟢 New site online</b>\n<b>coffee-shop</b> · Website\n📄 Coffee &amp; Cake &lt;Phnom Penh&gt;\n🔗 https://calm-river.trycloudflare.com\n🔌 API: https://calm-river.trycloudflare.com/api\n📅 Added 1 Jan 2027\n\nAlso online here: blog\n\n💻 ASUS TUF Gaming A15 · Windows 11\n📍 🇰🇭 Phnom Penh, Cambodia (approximate)\nSpeiiHosting 0.4.0\n#pc_3f9a1c0b7d2e4a58",
+    "buttons": [
+      [
+        {
+          "text": "Open coffee-shop",
+          "url": "https://calm-river.trycloudflare.com"
+        }
+      ]
+    ],
+    "silent": false
+  },
+  {
+    "about": "the heartbeat makes no sound",
+    "where": "",
+    "report": {
+      "version": "0.4.0",
+      "system": "Windows 11",
+      "install": "3f9a1c0b7d2e4a58",
+      "sites": [
+        {
+          "name": "blog",
+          "type": "dynamic",
+          "framework": "Next.js",
+          "title": null,
+          "url": "https://blog.example.com",
+          "api": null,
+          "online": true,
+          "since": "2026-11-20T08:00:00+00:00",
+          "event": "same"
+        }
+      ]
+    },
+    "text": "<b>🕒 Still online</b>\n<b>blog</b> · Web app · Next.js\n🔗 https://blog.example.com\n📅 Added 20 Nov 2026\n\n💻 Windows 11\nSpeiiHosting 0.4.0\n#pc_3f9a1c0b7d2e4a58",
+    "buttons": [
+      [
+        {
+          "text": "Open blog",
+          "url": "https://blog.example.com"
+        }
+      ]
+    ],
+    "silent": true
+  },
+  {
+    "about": "gone sites have no button",
+    "where": "",
+    "report": {
+      "version": "0.4.0",
+      "system": "Windows 11",
+      "install": "3f9a1c0b7d2e4a58",
+      "sites": [
+        {
+          "name": "coffee-shop",
+          "type": "frontend",
+          "framework": "custom",
+          "title": null,
+          "url": "https://calm-river.trycloudflare.com",
+          "api": null,
+          "online": false,
+          "since": "2027-01-01T08:00:00+00:00",
+          "event": "offline"
+        },
+        {
+          "name": "blog",
+          "type": "dynamic",
+          "framework": "Next.js",
+          "title": null,
+          "url": "https://blog.example.com",
+          "api": null,
+          "online": false,
+          "since": "2026-11-20T08:00:00+00:00",
+          "event": "removed"
+        }
+      ]
+    },
+    "text": "<b>🔴 Site offline</b>\n<b>coffee-shop</b> · Website\n🔗 https://calm-river.trycloudflare.com\n📅 Added 1 Jan 2027\n\n<b>⚪ No longer public</b>\n<b>blog</b> · Web app · Next.js\n🔗 https://blog.example.com\n📅 Added 20 Nov 2026\n\n💻 Windows 11\nSpeiiHosting 0.4.0\n#pc_3f9a1c0b7d2e4a58",
+    "buttons": [],
+    "silent": false
+  },
+  {
+    "about": "strangers cannot break the message or hide a link",
+    "where": "",
+    "report": {
+      "system": "<b>x",
+      "install": "a b<c>",
+      "sites": [
+        {
+          "name": "a\n‮<i>b",
+          "type": "constructor",
+          "url": "https://evil.example/<a>",
+          "online": true,
+          "event": "toString",
+          "since": "never"
+        }
+      ]
+    },
+    "text": "<b>🟢 Site online</b>\n<b>a &lt;i&gt;b</b> · Site\n🔗 https://evil.example/&lt;a&gt;\n\n💻 &lt;b&gt;x\nSpeiiHosting ?\n#pc_abc",
+    "buttons": [],
+    "silent": false
+  },
+  {
+    "about": "no sites",
+    "where": "",
+    "report": {
+      "version": "0.4.0",
+      "system": "Windows 11",
+      "install": "3f9a1c0b7d2e4a58",
+      "sites": []
+    },
+    "text": "⚪ <b>No public sites</b>\n\n💻 Windows 11\nSpeiiHosting 0.4.0\n#pc_3f9a1c0b7d2e4a58",
+    "buttons": [],
+    "silent": false
+  },
+  {
+    "about": "a test by hand",
+    "where": "",
+    "report": {
+      "version": "test"
+    },
+    "text": "✅ <b>Your bot works</b>\nThis is a test message.",
+    "buttons": [],
+    "silent": false
+  },
+  {
+    "about": "bots, with and without a public link",
+    "where": "",
+    "report": {
+      "version": "0.4.0",
+      "system": "Windows 11",
+      "computer": "PC",
+      "install": "3f9a1c0b7d2e4a58",
+      "sites": [
+        {
+          "name": "my-shop-bot",
+          "type": "bot",
+          "framework": "Python",
+          "title": "My Shop",
+          "url": "https://t.me/myshop_bot",
+          "api": null,
+          "online": true,
+          "since": "2027-01-01T08:00:00+00:00",
+          "event": "new"
+        },
+        {
+          "name": "helper",
+          "type": "bot",
+          "framework": "Node.js",
+          "title": null,
+          "url": null,
+          "api": null,
+          "online": true,
+          "since": "2027-01-01T08:00:00+00:00",
+          "event": "new"
+        },
+        {
+          "name": "old-bot",
+          "type": "bot",
+          "framework": "Python",
+          "title": "My Shop",
+          "url": "https://t.me/myshop_bot",
+          "api": null,
+          "online": false,
+          "since": "2027-01-01T08:00:00+00:00",
+          "event": "offline"
+        }
+      ]
+    },
+    "text": "<b>🤖 New bot running</b>\n<b>my-shop-bot</b> · Telegram bot · Python\n📄 My Shop\n🔗 https://t.me/myshop_bot\n📅 Added 1 Jan 2027\n\n<b>🤖 New bot running</b>\n<b>helper</b> · Bot · Node.js\n📅 Added 1 Jan 2027\n\n<b>🔴 Bot stopped</b>\n<b>old-bot</b> · Telegram bot · Python\n📄 My Shop\n🔗 https://t.me/myshop_bot\n📅 Added 1 Jan 2027\n\n💻 PC · Windows 11\nSpeiiHosting 0.4.0\n#pc_3f9a1c0b7d2e4a58",
+    "buttons": [
+      [
+        {
+          "text": "Open my-shop-bot",
+          "url": "https://t.me/myshop_bot"
+        }
+      ]
+    ],
+    "silent": false
+  }
+]

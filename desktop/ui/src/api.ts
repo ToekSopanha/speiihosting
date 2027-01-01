@@ -19,6 +19,7 @@ export interface Service {
   local_url: string | null;
   visibility: Visibility;
   desired_status: "running" | "stopped";
+  blocked: boolean;
   status: string;
   health: { status: string; http_status?: number };
   restarts: number;
@@ -47,6 +48,7 @@ export interface Job {
 
 export interface State {
   version: string;
+  welcome: boolean;
   hosting: boolean;
   problem: string | null;
   services: Service[];
@@ -126,6 +128,7 @@ export const api = {
   zones: (token: string) => request<{ domains: string[] }>("POST", "domain/zones", { token }),
   connect: (token: string, domain: string) =>
     request<{ domain: string }>("POST", "domain/connect", { token, domain }),
+  welcome: () => request<object>("POST", "welcome"),
   open: (target: string, name?: string) => request<object>("POST", "open", { target, name }),
 };
 

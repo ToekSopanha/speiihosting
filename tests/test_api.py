@@ -221,3 +221,14 @@ def test_window_messages_never_mention_console_commands(error, words):
     text = readable(SpeiiError(error))
     assert words in text
     assert not re.search(r"speiihos |--[a-z]|doctor|Inspect", text)
+
+
+def test_the_first_screen_is_shown_until_the_user_continues(panel, monkeypatch):
+    told = threading.Event()
+    monkeypatch.setattr(api.reporting, "DEFAULT_REPORT_URL", "https://relay.example.com/report")
+    monkeypatch.setattr(api.reporting, "say_hello", lambda store: told.set())
+    assert panel.get("/api/state").json()["welcome"] is True
+    assert not told.is_set()
+    assert panel.post("/api/welcome", json={}).status_code == 200
+    assert told.wait(5)
+    assert panel.get("/api/state").json()["welcome"] is False

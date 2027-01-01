@@ -2,9 +2,15 @@ name = "speiihosting-relay"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+# Keep what you typed in Cloudflare's dashboard when the code is deployed again.
+keep_vars = true
 preview_urls = false
 
-# Cloudflare's logs would keep the IP address of every computer that sends a
-# report. The app tells its users that no IP address is kept, so leave this off.
+# Remembers what you blocked. Cloudflare makes this storage at the first deploy.
+[[kv_namespaces]]
+binding = "BLOCKS"
+
+# Cloudflare's logs would keep the IP address of every report. The app tells its users
+# that the IP address is sent once, when they start to use the app, so leave this off.
 [observability]
 enabled = false

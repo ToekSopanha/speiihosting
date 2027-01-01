@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from . import blocks
 from .config import Service, SpeiiError
 from .storage import Store, atomic_write
 from .system import quiet
@@ -238,7 +239,10 @@ http {{
             for path in self.sites.iterdir():
                 if path.suffix in {".conf", ".disabled"}:
                     path.unlink()
+            blocked = blocks.blocked(self.store, services)
             for service in services.values():
+                if service.name in blocked:
+                    service = blocks.on_this_computer_only(service)
                 if service.proxied:
                     suffix = ".conf" if service.status == "running" else ".conf.disabled"
                     atomic_write(

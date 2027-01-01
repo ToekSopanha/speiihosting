@@ -10,6 +10,7 @@ import sys
 import uuid
 from pathlib import Path
 
+from . import packages
 from .config import Service, SpeiiError, valid_name
 
 try:
@@ -18,6 +19,8 @@ except ImportError:
     import tomli as tomllib
 
 
+# A start command that needs Python, such as "python app.py".
+PYTHON_COMMAND = re.compile(r"\b(python3?|flask|uvicorn|gunicorn|waitress-serve|streamlit)\b")
 EXCLUDED = {
     "node_modules",
     ".venv",
@@ -192,7 +195,7 @@ def detect(service: Service, path: Path) -> tuple[list[str], list[str]]:
         file = path / filename
         if not file.is_file():
             continue
-        code = file.read_text(encoding="utf-8")
+        code = packages.read_text(file)
         service.framework = "Python"
         if service.type != "bot" and re.search(r"\bFastAPI\s*\(", code):
             service.framework = "FastAPI"
@@ -297,12 +300,30 @@ def prepare(service: Service, candidate: Path, site: Path, log: Path, install: b
         "requirements.lock" if (candidate / "requirements.lock").exists() else "requirements.txt"
     )
     pyproject = candidate / "pyproject.toml"
-    python_project = "{python}" in service.command or requirements.exists() or pyproject.exists()
+    python_project = (
+        "{python}" in service.command
+        or requirements.exists()
+        or pyproject.exists()
+        or bool(service.custom_command and PYTHON_COMMAND.search(service.custom_command))
+    )
+    listed = requirements.exists() or pyproject.exists()
+    if python_project and install and not listed and not service.strict_dependencies:
+        found, unknown = packages.needed(candidate)
+        extras = [*found, *(name for name in extras if name not in found)]
+        if found or unknown:
+            with log.open("a", encoding="utf-8") as output:
+                output.write("No requirements.txt. ")
+                output.write(f"Installing what your code uses: {', '.join(extras) or 'nothing'}.\n")
+                if unknown:
+                    output.write(
+                        f"Not known: {', '.join(unknown)}. If your project does not start, "
+                        "add a requirements.txt file with these packages.\n"
+                    )
     if python_project and install and service.strict_dependencies and not requirements.exists():
         raise SpeiiError(
             "Strict Python installs require a pinned requirements.lock or requirements.txt with SHA-256 hashes."
         )
-    if python_project and install and (requirements.exists() or pyproject.exists() or extras):
+    if python_project and install and (listed or extras or service.custom_command):
         digest = hashlib.sha256(
             (requirements.read_bytes() if requirements.exists() else b"")
             + (pyproject.read_bytes() if pyproject.exists() else b"")

@@ -4,6 +4,9 @@ import socket
 
 import pytest
 
+# Tests make pretend public sites. Nobody should get real reports about them.
+os.environ["SPEIIHOSTING_REPORT_URL"] = ""
+
 from speiihosting.config import Settings
 from speiihosting.process import stop_daemon
 from speiihosting.storage import Store

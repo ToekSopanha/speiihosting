@@ -68,6 +68,7 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         "external": service.external,
         "rollback_available": (site / "previous").is_dir(),
         "desired_status": service.status,
+        "blocked": bool(state.get("blocked")),
         "status": state.get("status", "inactive" if service.status == "running" else "stopped"),
         "health": state.get(
             "health", {"status": "not_configured" if not service.health else "unknown"}

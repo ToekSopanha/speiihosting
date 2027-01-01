@@ -29,7 +29,7 @@ import httpx
 import psutil
 from pydantic import ValidationError
 
-from . import __version__, cloudflare, preferences, reporting, startup
+from . import __version__, blocks, cloudflare, preferences, reporting, startup
 from .config import SpeiiError
 from .detection import explain
 from .doctor import find_binary
@@ -146,6 +146,7 @@ WORDING = [
         "Cloudflare may still show the old version for a while.",
     ),
     (r"Deployment succeeded; ", "The update worked. "),
+    (r"Run speiihos deploy --reset-data to use it\.", "To use it, choose Reset saved data."),
 ]
 
 
@@ -188,6 +189,7 @@ class App:
             self.autostart = (time.monotonic(), startup.installed())
         return {
             "version": __version__,
+            "welcome": reporting.must_ask(store),
             "hosting": running,
             "problem": (plain(runtime.get("infrastructure_error") or "") or None)
             if running
@@ -280,8 +282,9 @@ class App:
             atomic_write(store.env_file(name), str(body["env"]))
 
         def work(progress):
-            Manager(store, progress).host(kind, source, **values)
-            return self.register_autostart(store)
+            manager = Manager(store, progress)
+            manager.host(kind, source, **values)
+            return [*manager.notes, *self.register_autostart(store)]
 
         return self.jobs.start("host", name, work)
 
@@ -296,7 +299,8 @@ class App:
                 manager.lifecycle(name, action)
                 return [] if action == "stop" else self.register_autostart(store)
             if action == "deploy":
-                return cloudflare.refresh_cache(store, manager.deploy(name))
+                service = manager.deploy(name, reset_data=bool(body.get("reset_data")))
+                return [*manager.notes, *cloudflare.refresh_cache(store, service)]
             if action == "rollback":
                 manager.deploy(name, rollback=True)
             elif action == "remove":
@@ -389,6 +393,12 @@ class App:
         if body.get("target") == "token":
             webbrowser.open("https://dash.cloudflare.com/profile/api-tokens")
             return {}
+        if body.get("target") == "rules":
+            webbrowser.open(blocks.RULES)
+            return {}
+        if body.get("target") == "told":
+            webbrowser.open(blocks.TOLD)
+            return {}
         store = Store()
         service = describe(store, store.resolve(str(body.get("name"))), disk=False)
         if body.get("target") == "folder":
@@ -398,6 +408,14 @@ class App:
             if not url:
                 raise SpeiiError("The address is not ready yet.")
             webbrowser.open(url)
+        return {}
+
+    def welcome(self) -> dict:
+        """The user read on the first screen what this copy reports, and continued."""
+        store = Store()
+        reporting.accept(store)
+        # It waits between its tries, and must not keep a closed window alive.
+        threading.Thread(target=reporting.say_hello, args=(store,), daemon=True).start()
         return {}
 
     def resume(self) -> None:
@@ -517,6 +535,8 @@ def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> o
             return app.save_env(name, body)
         case ("POST", "services", name, action):
             return app.act(name, action, body)
+        case ("POST", "welcome"):
+            return app.welcome()
         case ("POST", "settings"):
             return app.settings(body)
         case ("POST", "domain", "zones"):
@@ -561,6 +581,7 @@ def serve(port: int = 0, browser: bool = False, parent: bool = False) -> None:
     if browser:
         webbrowser.open(url)
     threading.Thread(target=app.resume, daemon=True).start()
+    threading.Thread(target=reporting.say_hello, args=(Store(),), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

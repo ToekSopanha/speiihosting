@@ -283,6 +283,14 @@ export function ReviewProject(props: {
         </label>
       </details>
 
+      {(draft.type === "bot" || (web && draft.visibility !== "local")) && (
+        <p className="soft">
+          Fake login pages, scams, viruses, stolen content and other illegal projects are not allowed and will be turned off.{" "}
+          <button type="button" className="link" onClick={() => void api.open("rules")}>
+            Read the rules
+          </button>
+        </p>
+      )}
       {error && <Notice tone="bad">{error}</Notice>}
       <div className="row bar">
         <button className="primary" disabled={busy || !draft.type || !valid || taken || needsNode}>

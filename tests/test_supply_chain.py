@@ -33,7 +33,8 @@ def test_download_requires_a_reviewed_matching_checksum():
 def test_download_manifest_and_ci_actions_are_pinned():
     manifest = pinned_binaries()
     assert manifest["schema_version"] == 1
-    for asset in [manifest["nginx_windows"], *manifest["cloudflared"]["assets"].values()]:
+    downloads = [manifest["cloudflared"]["assets"], manifest["node"]["assets"]]
+    for asset in [manifest["nginx_windows"], *(a for group in downloads for a in group.values())]:
         assert re.fullmatch("[a-f0-9]{64}", asset["sha256"])
         assert "/latest/" not in asset["url"]
     github = Path(__file__).parents[1] / ".github"

@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, cloudflare, doctor, preferences, reporting, startup
+from . import __version__, blocks, cloudflare, doctor, preferences, reporting, startup
 from .config import HealthCheck, Resources, Service, SpeiiError
 from .inspection import describe
 from .log_reader import LogReader
@@ -104,7 +104,7 @@ def report(service: Service, json_output: bool = False) -> None:
         console.print(f"Local service: http://127.0.0.1:{service.port}", markup=False)
     else:
         console.print("Outbound worker; no domain or port required.")
-    if service.full_domain or service.quick_tunnel:
+    if blocks.is_reported(service):
         disclosure = reporting.notice(Store())
         if disclosure:
             console.print(disclosure, style="yellow", markup=False)
@@ -316,7 +316,10 @@ def execute_host(kind: str, arguments: dict):
     if dry_run:
         emit(preview(store, source, kind, values), json_output)
         return
-    report(Manager(store).host(kind, source, **values), json_output)
+    manager = Manager(store)
+    report(manager.host(kind, source, **values), json_output)
+    for note in manager.notes:
+        Console(stderr=True).print(note, markup=False)
 
 
 @app.command("host-front")
@@ -462,10 +465,15 @@ def host_bot(
 def deploy(
     name: str | None = None,
     install: bool = typer.Option(True, "--install/--no-install"),
+    reset_data: bool = typer.Option(
+        False,
+        "--reset-data",
+        help="Replace the database and files the app saved with the ones in the project folder.",
+    ),
     dry_run: bool = False,
     json_output: bool = typer.Option(False, "--json"),
 ):
-    """Deploy from the registered source directory, keeping one rollback release."""
+    """Deploy from the registered source directory, keeping saved files and one rollback release."""
     store = Store(create=not dry_run)
     if dry_run:
         from .project_config import preview
@@ -495,12 +503,14 @@ def deploy(
                 **preview(store, service.source, service.type, values),
                 "action": "deploy",
                 "rollback": "one complete runnable release",
+                "saved_files": "replaced" if reset_data else "kept",
             },
             json_output,
         )
         return
-    service = Manager(store).deploy(name, install=install)
-    warnings = cloudflare.refresh_cache(store, service)
+    manager = Manager(store)
+    service = manager.deploy(name, install=install, reset_data=reset_data)
+    warnings = [*manager.notes, *cloudflare.refresh_cache(store, service)]
     if json_output or global_option("json"):
         emit({**describe(store, service), "action": "deploy", "warnings": warnings}, True)
     else:
@@ -617,7 +627,9 @@ def list_services(json_output: bool = typer.Option(False, "--json"), disk: bool 
             service.name,
             service.type,
             target,
-            state.get("status", "inactive" if service.status == "running" else "stopped"),
+            "blocked"
+            if state.get("blocked")
+            else state.get("status", "inactive" if service.status == "running" else "stopped"),
             state.get("health", {}).get("status", "unknown"),
             str(state.get("restarts", 0)),
             f"{state.get('cpu', 0):.1f}%",
@@ -753,8 +765,16 @@ def unlink(frontend: str):
 @guarded
 def remove(name: str, purge_data: bool = False):
     """Remove a service, its releases and owned remote DNS record."""
-    Manager(Store()).remove(name, purge_data=purge_data)
-    console.print(f"Removed {name}.", markup=False)
+    store = Store()
+    service = store.resolve(name)
+    Manager(store).remove(name, purge_data=purge_data)
+    console.print(f"Removed {service.name}.", markup=False)
+    if store.site(service.name).exists():
+        console.print(
+            f"The files it saved are still in {store.site(service.name)}. "
+            "Host it again with --reuse-data to use them.",
+            markup=False,
+        )
 
 
 def log_paths(store: Store, name: str, build: bool = False) -> list[Path]:

@@ -72,6 +72,8 @@ aside footer p { padding: 8px 10px 0; font-size: 13px; color: var(--soft); }
 @keyframes pulse { to { opacity: 0.35; } }
 
 main { overflow-y: auto; }
+.welcome { display: grid; justify-items: center; align-items: safe center; height: 100vh; }
+.welcome h1 { margin: 14px 0 6px; }
 .loading { display: grid; place-content: center; height: 100%; padding: 24px; color: var(--soft); }
 main > .notice { margin: 16px 40px 0; }
 .page { display: grid; gap: 22px; max-width: 660px; padding: 36px 40px 48px; }

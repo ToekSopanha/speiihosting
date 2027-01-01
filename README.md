@@ -67,17 +67,17 @@ The name comes from **ស្ពៃ** (*spei*), Khmer for mustard greens: easy to
 
 1. **You choose a folder.** SpeiiHosting finds out what it is, builds it and runs it from a separate copy, so your edits never break the live site.
 2. **Your computer connects out to Cloudflare.** Nothing connects in, so there is no router setting to change and no port to open.
-3. **Visitors open the address over HTTPS.** Cloudflare passes them through to your computer, and your home IP address stays hidden.
+3. **Visitors open the address over HTTPS.** Cloudflare passes them through to your computer, and they never see your home IP address.
 
 ## Install
 
 ### Windows
 
 1. **[Download the installer](https://github.com/ToekSopanha/speiihosting/releases/latest)**: the file named `SpeiiHosting-…-setup.exe`.
-2. Open it. It needs no administrator rights and brings everything it uses, including Python, Nginx and cloudflared.
+2. Open it. It needs no administrator rights and brings everything it uses: Python, Node.js, Nginx and cloudflared. You do not have to install anything else.
 3. Choose your project folder, or drop it on the window.
 
-Windows may show a blue "Windows protected your PC" box, because the installer is not signed yet. Choose **More info**, then **Run anyway**. Projects built with JavaScript also need [Node.js](https://nodejs.org).
+Windows may show a blue "Windows protected your PC" box, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
 
 Uninstalling removes the app and keeps your projects and their data.
 
@@ -94,7 +94,7 @@ Works on Ubuntu 22.04 and newer, with an Intel or AMD processor.
 
 3. Open **SpeiiHosting** from your apps and choose your project folder.
 
-It brings Python, Nginx and cloudflared too, and JavaScript projects also need [Node.js](https://nodejs.org). To update, install the newer file the same way; your sites start again by themselves. `sudo apt remove speii-hosting` removes the app and keeps your projects and their data.
+It brings Python, Node.js, Nginx and cloudflared too, so there is nothing else to install. To update, install the newer file the same way; your sites start again by themselves. `sudo apt remove speii-hosting` removes the app and keeps your projects and their data.
 
 ### macOS and other Linux
 
@@ -113,9 +113,14 @@ speiihos app                            # open it in your browser
 
 ## Good to know
 
-- **Your computer is the server.** Your sites are online while it is on, awake and connected.
+- **Your computer is the server**, so you pay nothing for a cloud server. Your sites are online while it is on, awake and connected.
 - **Free addresses are for sharing and testing.** Cloudflare needs from one minute to fifteen to publish one, makes no uptime promise, and the address changes when hosting restarts. Use your own domain for a permanent site.
+- **Your project's own packages are downloaded** the first time you add it, so you need the internet then. A Python project without a `requirements.txt` gets the well-known packages its code uses, such as Flask or python-telegram-bot.
+- **Your app's data stays when you update.** SQLite databases such as `app.db`, and folders such as `uploads/`, are kept. To start again with the files in your project folder, press **Reset saved data**.
+- **PHP and databases such as MySQL are not included.** SQLite works, because Python brings it. Your app can also use a database that already runs on your computer or online: put its `DATABASE_URL` in **Secret settings**.
 - **Uploads stop at 100 MB** on Cloudflare's free plan.
+- **The developer sees some information**, so illegal sites can be found: your IP address with its approximate location, your computer's model and system, and the sites and bots you put online. Never your files, passwords or secret settings. [The full list](RULES.md#what-the-app-tells-its-developer).
+- **Bad sites and bots are turned off.** If one breaks [the rules](RULES.md), the developer can take the site off the internet or stop the bot. The app asks for this every few minutes while something is public or a bot runs. Your files stay, and a site still works on your own computer. [See the code](src/speiihosting/blocks.py).
 
 ## Use it from the command line
 
@@ -259,17 +264,19 @@ speiihos host-back --port 8000 --isolation podman \
 ~/.speiihosting/sites/my-app/
   live/           the version that is running
   previous/       the version before it, complete with its packages
-  data/           uploads and databases, kept across updates
+  data/           the SPEII_DATA_DIR folder
   environments/   Python packages
 ```
 
-Give your app the `SPEII_DATA_DIR` folder for anything it must keep.
+An update replaces your code and keeps what your app saved next to it, such as `app.db`, `uploads/` or a changed `data.json`. `speiihos deploy my-app --reset-data` replaces those too, and `rollback` undoes that. Your app can also save in the `SPEII_DATA_DIR` folder, which no update or reset touches.
+
+If a new version needs another table or column, add it when your app starts, not while it builds: the build works on a copy without the newest data.
 
 </details>
 
 ## If you share your own build
 
-You can have your build tell you which **public** sites people put online, so you can catch illegal ones. It is off by default, never includes private sites, files, secret settings or IP addresses, and the app always shows its users that it is on. The relay that sends you the messages [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
+Reports about public sites go to this project's developer. In your own build, change `DEFAULT_REPORT_URL` in `src/speiihosting/reporting.py` to your own relay, or leave it empty to send none. The same relay can turn off a public site, so use one you trust. The app always shows its users where reports go. A relay that sends them to your Telegram [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
 
 ## Learn more and help out
 

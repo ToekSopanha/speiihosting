@@ -6,7 +6,10 @@ use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU16, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -19,6 +22,9 @@ use tauri_plugin_dialog::DialogExt;
 
 /// The Python core. It exits by itself when this process closes its stdin.
 struct Core(Mutex<Option<Child>>);
+
+/// The port of our own control page. The window opens no other page, not even a hosted site.
+static CORE_PORT: AtomicU16 = AtomicU16::new(0);
 
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
@@ -118,12 +124,15 @@ fn main() {
                 // Web links open in the real browser, never inside this window.
                 .on_navigation(|url| {
                     url.scheme() == "tauri"
-                        || matches!(url.host_str(), Some("127.0.0.1" | "tauri.localhost"))
+                        || url.host_str() == Some("tauri.localhost")
+                        || (url.host_str() == Some("127.0.0.1")
+                            && url.port() == Some(CORE_PORT.load(Ordering::Relaxed)))
                 })
                 .build()?;
             let handle = app.handle().clone();
             thread::spawn(move || match start_core(&handle) {
                 Ok(url) => {
+                    CORE_PORT.store(url.port().unwrap_or(0), Ordering::Relaxed);
                     let _ = window.navigate(url);
                 }
                 Err(message) => {

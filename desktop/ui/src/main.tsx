@@ -6,6 +6,7 @@ import { Dot, Notice, useAction } from "./parts";
 import { Settings } from "./Settings";
 import { JobView, SiteView } from "./SiteView";
 import { statusOf } from "./status";
+import { Welcome } from "./Welcome";
 import "./styles.css";
 
 type View = { page: "project"; name: string } | { page: "add" } | { page: "settings" };
@@ -43,6 +44,8 @@ function App() {
   }, [refresh]);
 
   if (!state) return <main className="loading">{problem ? <Notice tone="bad">{problem}</Notice> : "Loading…"}</main>;
+
+  if (state.welcome) return <Welcome refresh={refresh} />;
 
   // New projects are listed while they are still being set up, or when that failed.
   const setups = state.jobs.filter(

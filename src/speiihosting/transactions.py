@@ -6,6 +6,7 @@ import shutil
 from enum import Enum
 from pathlib import Path
 
+from . import saved
 from .config import Service, SpeiiError, upgrade_service
 from .storage import Store, read_json, write_json
 
@@ -159,13 +160,12 @@ def tree_bytes(path: Path) -> int:
 
 def check_budget(store: Store, site: Path) -> None:
     limit = store.settings().release_budget_mb * 1024 * 1024
-    if (
-        sum(
-            tree_bytes(site / name)
-            for name in ("live", "previous", "candidate", ".obsolete", "environments")
-        )
-        > limit
-    ):
+    used = sum(
+        tree_bytes(site / name)
+        for name in ("live", "previous", "candidate", ".obsolete", "environments")
+    )
+    # The budget is for releases. What visitors uploaded must not block an update.
+    if used > limit and used - saved.size(site / "live") - saved.size(site / "previous") > limit:
         raise SpeiiError(
             "Release disk budget exceeded. Run clean or increase config release_budget_mb."
         )

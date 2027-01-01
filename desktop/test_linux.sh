@@ -30,6 +30,7 @@ say "Install"
 install_package
 "$program/speii-core/speii-bin/nginx" -v
 "$program/speii-core/speii-bin/cloudflared" --version
+"$program/speii-core/speii-bin/node/bin/npm" --version
 
 say "Open the window; its core starts and stops with it"
 # Without a desktop session of its own, the window waits half a minute for one.
@@ -49,6 +50,17 @@ address=$(speii list --json | grep -o 'http://127\.0\.0\.1:[0-9]*' | head -n 1)
 served() { curl -fsS "$address" | grep -q 'Hello from Ubuntu'; }
 wait_for served
 echo "$address answers"
+
+say "Host a small JavaScript app with the Node.js inside the app"
+app=$(mktemp -d)
+echo '{"name": "first", "scripts": {"start": "node index.js"}}' > "$app/package.json"
+echo 'require("http").createServer((_, answer) => answer.end("Node " + process.execPath))
+  .listen(process.env.PORT, "127.0.0.1")' > "$app/index.js"
+"$core" -I -m speiihosting service stop
+# Without the folders where a test machine keeps its own Node.js.
+(cd "$app" && PATH=/usr/sbin:/usr/bin:/sbin:/bin speii host-dynamic --name first --local --port 3000)
+wait_for sh -c "curl -fsS http://127.0.0.1:3000 | grep -q $program"
+curl -fsS http://127.0.0.1:3000; echo
 
 say "Update the app; the site comes back by itself"
 install_package --reinstall

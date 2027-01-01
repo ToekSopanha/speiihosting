@@ -7,6 +7,7 @@ import signal
 import subprocess
 import time
 
+from . import blocks
 from .cloudflare import QuickTunnel
 from .config import SpeiiError
 from .doctor import find_binary
@@ -89,6 +90,7 @@ def run(store: Store) -> None:
         quarantined: set[str] = set()
         quarantined_routing = None
         quarantine_public_block = False
+        unrouted: set[str] = set()
         stopping = False
         awake = False
 
@@ -155,6 +157,17 @@ def run(store: Store) -> None:
                     else:
                         quarantine_public_block = False
                         quarantined_routing = None
+                    # The developer's blocks take effect here, whatever the saved settings say.
+                    blocked = blocks.blocked(store, services)
+                    services = blocks.without_blocked_bots(services, blocked)
+                    domains = {name for name in blocked if services[name].full_domain}
+                    if domains != unrouted:
+                        try:
+                            with file_lock(store.home / "state.lock", timeout=0):
+                                Nginx(store).apply(services)
+                            unrouted = domains
+                        except (SpeiiError, OSError, ValueError, subprocess.SubprocessError):
+                            pass  # another command is busy; try again in the next round
                     wanted: dict[str, tuple] = {}
                     running = [s for s in services.values() if s.status == "running"]
                     public = any(s.full_domain for s in running)
@@ -170,7 +183,11 @@ def run(store: Store) -> None:
                                 safe_environment(),
                                 None,
                             )
-                        quick = [s for s in running if s.quick_tunnel and not s.full_domain]
+                        quick = [
+                            s
+                            for s in running
+                            if s.quick_tunnel and not s.full_domain and s.name not in blocked
+                        ]
                         cloudflared = find_binary("cloudflared", store) if public or quick else None
                         if (public or quick) and not cloudflared:
                             raise SpeiiError("cloudflared is missing; run doctor --install.")
@@ -321,6 +338,7 @@ def run(store: Store) -> None:
                             {"status": "starting" if service.health else "not_configured"},
                         )
                         state["isolation"] = service.isolation
+                        state["blocked"] = service.name in blocked
                         states[service.name] = state
                     payload = {
                         "updated": time.time(),
@@ -342,6 +360,7 @@ def run(store: Store) -> None:
                                 state.get("url"),
                                 state.get("connected"),
                                 state.get("ready"),
+                                state.get("blocked"),
                             )
                             for name, state in {**states, **payload["infrastructure"]}.items()
                         ]

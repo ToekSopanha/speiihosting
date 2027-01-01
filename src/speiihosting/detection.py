@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from .config import Service, SpeiiError
+from .packages import read_text
 from .projects import detect, has_build, manifest, project_name, static_candidates
 
 NODE_BOTS = {"discord.js", "telegraf", "node-telegram-bot-api", "grammy", "whatsapp-web.js"}
@@ -33,13 +34,12 @@ def suggest_type(source: Path) -> str | None:
         return "dynamic"
     requirements = source / "requirements.txt"
     if (source / "bot.py").is_file() or (
-        requirements.is_file()
-        and PYTHON_BOTS.search(requirements.read_text(encoding="utf-8", errors="replace"))
+        requirements.is_file() and PYTHON_BOTS.search(read_text(requirements))
     ):
         return "bot"
     for name in ("main.py", "app.py"):
         if (source / name).is_file():
-            code = (source / name).read_text(encoding="utf-8", errors="replace")
+            code = read_text(source / name)
             return "dynamic" if re.search(r"\b(FastAPI|Flask)\s*\(", code) else "bot"
     if static_candidates(source):
         return "frontend"

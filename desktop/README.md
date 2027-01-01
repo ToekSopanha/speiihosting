@@ -2,7 +2,7 @@
 
 - `ui/` is the control panel (React and TypeScript). `npm run ui` builds it into `src/speiihosting/webui`, where the Python core serves it.
 - `src-tauri/` is the window (Tauri 2, Rust). It starts the bundled Python core, shows its page, and offers the folder picker. All hosting logic stays in Python.
-- `build_windows.py` collects Python, the locked packages, Nginx and cloudflared, checks every download against its SHA-256, and builds the installer.
+- `build_windows.py` collects Python, the locked packages, Nginx, cloudflared and Node.js, checks every download against its SHA-256, and builds the installer.
 - `build_linux.py` does the same for the Ubuntu package and builds its own Nginx. `test_linux.sh` installs, uses, updates and removes that package.
 
 ## Change the logo

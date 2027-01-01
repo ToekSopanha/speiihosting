@@ -7,7 +7,7 @@ const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
 function Address({ service, ready, act }: { service: Service; ready: boolean; act: ReturnType<typeof useAction> }) {
   const address = service.visibility === "local" ? service.local_url : service.url;
-  if (service.desired_status === "stopped" || !address) return null;
+  if (service.desired_status === "stopped" || service.blocked || !address) return null;
   return (
     <div className="address">
       <output>{address.replace(/^https?:\/\//, "")}</output>
@@ -204,6 +204,7 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
   const [log, setLog] = useState(service.type === "frontend" ? "visitors" : "app");
   const [removing, setRemoving] = useState(false);
   const [eraseData, setEraseData] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [dismissed, setDismissed] = useState("");
   const act = useAction();
   const status = statusOf(service, state);
@@ -234,6 +235,11 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
         <div>
           <b>{status.short}</b>
           <p>{status.long}</p>
+          {service.blocked && (
+            <button type="button" onClick={() => void act.run(() => api.open("rules"))}>
+              Read the rules
+            </button>
+          )}
         </div>
       </div>
       <Address service={service} ready={status.tone === "good"} act={act} />
@@ -344,10 +350,18 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
               <button type="button" onClick={job("rollback")} disabled={busy || !service.rollback_available}>
                 Go back to the previous version
               </button>
+              {service.type !== "frontend" && (
+                <button type="button" onClick={() => setResetting(true)} disabled={busy || !service.source_exists}>
+                  Reset saved data
+                </button>
+              )}
               <button type="button" className="danger quiet" onClick={() => setRemoving(true)} disabled={busy}>
                 Remove project
               </button>
             </div>
+            {service.type !== "frontend" && (
+              <p className="soft">An update changes your code. The database and files your app saved stay.</p>
+            )}
           </section>
         </>
       )}
@@ -365,6 +379,19 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
       )}
       {tab === "Secret settings" && <Secrets key={service.name} service={service} />}
 
+      {resetting && (
+        <Confirm
+          title={`Reset the saved data of ${service.name}?`}
+          action="Reset saved data"
+          onClose={() => setResetting(false)}
+          onConfirm={job("deploy", { reset_data: true })}
+        >
+          <p>
+            It is updated and starts again with the database and files in your project folder. What it saved next to its
+            code goes away. Until the next update, "Go back to the previous version" brings it back.
+          </p>
+        </Confirm>
+      )}
       {removing && (
         <Confirm
           title={`Remove ${service.name}?`}

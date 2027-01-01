@@ -1,19 +1,25 @@
 """Publishing without a domain, using a stand-in for cloudflared."""
 
 import json
+import threading
 import time
 from concurrent.futures import Future
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
+from speiihosting import blocks
 from speiihosting.cli import app
 from speiihosting.cloudflare import QuickTunnel
-from speiihosting.config import SpeiiError
+from speiihosting.config import Service, SpeiiError
 from speiihosting.inspection import describe
 from speiihosting.manager import Manager
+from speiihosting.nginx import Nginx
+from speiihosting.process import ensure_daemon, stop_daemon
 from speiihosting.project_config import options
+from speiihosting.storage import read_json
 
 
 def eventually(predicate, timeout=15):
@@ -102,16 +108,14 @@ def test_site_goes_online_without_a_domain_and_changes_visibility(
 def test_daemon_reports_public_sites_but_not_private_ones(
     store, tmp_path, local_nginx, fake_cloudflared
 ):
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
     received, senders = [], set()
 
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            received.append(json.loads(body))
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             senders.add(self.headers["User-Agent"])
+            if "check" not in body:
+                received.append(body)
             self.send_response(204)
             self.end_headers()
 
@@ -131,7 +135,7 @@ def test_daemon_reports_public_sites_but_not_private_ones(
     manager.host("frontend", secret, name="secret", share="local")
     shared = tmp_path / "shared"
     shared.mkdir()
-    (shared / "index.html").write_text("everyone")
+    (shared / "index.html").write_text("<title>Our shop</title>everyone")
     manager.host("frontend", shared, name="shared", share="quick")
 
     def with_address():
@@ -145,6 +149,7 @@ def test_daemon_reports_public_sites_but_not_private_ones(
     names = {s["name"] for s in report["sites"]}
     assert "shared" in names and "secret" not in names  # private site never reported
     assert site["url"] == "https://calm-river-test.trycloudflare.com"
+    assert (site["title"], site["event"], site["online"]) == ("Our shop", "new", True)
     assert report["version"] and report["install"]
     # Cloudflare, where a relay can run, refuses a library's default name.
     assert senders == {f"SpeiiHosting/{report['version']}"}
@@ -154,6 +159,116 @@ def test_daemon_reports_public_sites_but_not_private_ones(
         assert "secret" not in blob
         assert str(tmp_path) not in blob
     relay.shutdown()
+
+
+def test_a_blocked_site_goes_offline_but_still_works_on_this_computer(
+    store, tmp_path, local_nginx, fake_cloudflared
+):
+    verdicts, events = {}, []
+
+    class Relay(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            events.extend(site["event"] for site in body.get("sites", []))
+            answer = json.dumps({"blocked": verdicts.get(events[-1] if events else "")}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *args):
+            pass
+
+    relay = ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    settings = store.settings()
+    settings.report_url = f"http://127.0.0.1:{relay.server_address[1]}/report"
+    store.save_settings(settings)
+    block = {"computer": False, "sites": [blocks.site_key("shop")]}
+    verdicts["new"] = verdicts["blocked"] = block
+    try:
+        manager = Manager(store)
+        source = tmp_path / "shop"
+        source.mkdir()
+        (source / "index.html").write_text("shop page")
+        service = manager.host("frontend", source, name="shop", share="quick")
+        tunnel = QuickTunnel.worker_name("shop")
+
+        def running():
+            return tunnel in read_json(store.home / "runtime.json", {}).get("infrastructure", {})
+
+        eventually(lambda: "blocked" in events)
+        assert not running()
+        assert describe(store, store.resolve("shop"))["blocked"] is True
+        local = f"http://127.0.0.1:{service.local_port}/"
+        assert httpx.get(local, trust_env=False).text == "shop page"
+        # Asking for a new free address, or updating, does not get around it.
+        with pytest.raises(SpeiiError, match="turned off shop"):
+            manager.set_visibility("shop", "quick")
+        manager.deploy("shop")
+        assert not running()
+        # It is remembered when the supervisor starts again.
+        stop_daemon(store)
+        ensure_daemon(store)
+        eventually(lambda: describe(store, store.resolve("shop"))["blocked"])
+        assert not running()
+        # A private version is fine, and after an unblock the address comes back.
+        assert manager.set_visibility("shop", "local").visibility == "local"
+        verdicts.clear()
+        blocks.save(store, {"computer": False, "sites": []})
+        manager.set_visibility("shop", "quick")
+        eventually(running)
+    finally:
+        relay.shutdown()
+        relay.server_close()
+
+
+def test_a_blocked_bot_stops_and_comes_back(store, tmp_path):
+    source = tmp_path / "helper"
+    source.mkdir()
+    (source / "bot.py").write_text("import time\nprint('ready', flush=True)\ntime.sleep(600)\n")
+    manager = Manager(store)
+    manager.host("bot", source, name="helper")
+
+    def state():
+        return describe(store, store.resolve("helper"))
+
+    assert (state()["status"], state()["blocked"]) == ("running", False)
+    blocks.save(store, {"computer": False, "sites": [blocks.site_key("helper")]})
+    eventually(lambda: state()["blocked"] and state()["status"] == "stopped")
+    assert not state()["pid"]
+    for attempt in (
+        lambda: manager.lifecycle("helper", "restart"),
+        lambda: manager.deploy("helper"),
+        lambda: manager.host("bot", source, name="helper"),
+    ):
+        with pytest.raises(SpeiiError, match="turned off helper"):
+            attempt()
+    assert (source / "bot.py").is_file() and state()["desired_status"] == "running"
+    blocks.save(store, {"computer": False, "sites": []})
+    eventually(lambda: state()["status"] == "running" and not state()["blocked"])
+
+
+def test_a_blocked_domain_is_not_served(store, tmp_path, local_nginx):
+    services = {
+        name: Service(
+            name=name,
+            type="frontend",
+            source=tmp_path,
+            full_domain=f"{name}.example.com",
+            local_port=port,
+        )
+        for name, port in (("good", 47901), ("bad", 47902))
+    }
+    for name in services:
+        (store.site(name) / "live").mkdir(parents=True)
+    blocks.save(store, {"computer": False, "sites": [blocks.site_key("bad")]})
+    nginx = Nginx(store)
+    nginx.apply(services)
+    sites = {path.stem: path.read_text() for path in nginx.sites.iterdir()}
+    assert "good.example.com" in sites["good"]
+    assert "bad.example.com" not in sites["bad"] and "127.0.0.1:47902" in sites["bad"]
+    assert services["bad"].full_domain == "bad.example.com"  # the saved settings stay
 
 
 def test_web_app_and_linked_api_share_one_free_address(

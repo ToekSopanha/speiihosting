@@ -43,6 +43,16 @@ export function statusOf(service: Service, state: State): Status {
   if (!state.hosting) {
     return { tone: "off", short: "Paused", long: "Hosting is paused for all your projects." };
   }
+  if (service.blocked) {
+    return {
+      tone: "bad",
+      short: "Turned off",
+      long:
+        service.type === "bot"
+          ? "SpeiiHosting's developer turned this bot off for breaking the rules. Your files are safe. If this is a mistake, write to github.com/ToekSopanha/speiihosting/issues."
+          : "SpeiiHosting's developer turned this public site off for breaking the rules. Your files are safe, and you can still choose \"Only this computer\". If this is a mistake, write to github.com/ToekSopanha/speiihosting/issues.",
+    };
+  }
   if (service.status === "crashed" || service.status === "recovery_required") {
     const retry = service.retry_in ? ` Next try in ${service.retry_in} seconds.` : "";
     return { tone: "bad", short: "Not working", long: `It keeps stopping by itself.${retry} The logs show why.` };
