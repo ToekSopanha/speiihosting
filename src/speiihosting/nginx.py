@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import mimetypes
+import re
 import subprocess
 import time
 import uuid
@@ -39,12 +40,13 @@ def quote(path: Path) -> str:
 
 
 def proxy(port: int, prefix: str = "/", strip: bool = False, streaming: bool = False) -> str:
-    target = f"http://speii_{port}" + ("/" if strip else "")
+    # A proxy_pass with a variable cannot take the prefix off by itself.
+    shorten = f'rewrite "(?s)^{re.escape(prefix)}(.*)$" /$1 break;\n        ' if strip else ""
     # ^~ keeps the static-asset patterns below from capturing API files such as
     # /api/uploads/avatar-1700000000.png and answering 404 from the web root.
     modifier = "" if prefix == "/" else "^~ "
     return f"""    location {modifier}{prefix} {{
-        proxy_pass {target};
+        {shorten}proxy_pass http://$speii_{port};
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -196,7 +198,8 @@ class Nginx:
             f"        {key} {' '.join(values)};" for key, values in sorted(types.items())
         )
         upstreams = "\n".join(
-            f"    upstream speii_{port} {{ server 127.0.0.1:{port}; keepalive 16; }}"
+            f"    upstream speii_{port} {{ server 127.0.0.1:{port}; keepalive 16; }}\n"
+            f"    map $speii_once $speii_{port} {{ default speii_{port}; 1 127.0.0.1:{port}; }}"
             for port in sorted({s.port for s in (services or {}).values() if s.port})
         )
         return f"""worker_processes 1;
@@ -243,7 +246,12 @@ http {{
     scgi_temp_path {quote(self.root / "scgi_temp")};
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
-    map $http_upgrade $speii_connection {{ default upgrade; '' ''; }}
+    # An app that crashes on a request closes its connection, which may be in use again
+    # by then. Nginx repeats the next request elsewhere, but never one that could save
+    # something twice. Those always get a connection of their own.
+    map $request_method $speii_once {{ default 0; POST 1; PATCH 1; LOCK 1; }}
+    map $speii_once $speii_kept {{ default ''; 1 close; }}
+    map $http_upgrade $speii_connection {{ default upgrade; '' $speii_kept; }}
     map $http_x_forwarded_proto $speii_scheme {{ default $scheme; https https; }}
     server {{ listen 127.0.0.1:{self.store.settings().nginx_port} default_server; server_name _;
         location = {PROBE_PATH} {{ access_log off; default_type text/plain; return 200 "{revision}"; }}

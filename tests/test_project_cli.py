@@ -109,8 +109,8 @@ def test_link_prefix_mode_is_applied_persisted_and_inspectable(
     saved = Store(store.home).resolve(front.name)
     assert saved.backend == back.name
     assert saved.api_strip_prefix is strip_prefix
-    target = "http://speii_3001/" if strip_prefix else "http://speii_3001"
-    assert f"proxy_pass {target};" in rendered[0]
+    assert "proxy_pass http://$speii_3001;" in rendered[0]
+    assert ('rewrite "(?s)^/api/(.*)$" /$1 break;' in rendered[0]) is strip_prefix
     for name in (front.name, back.name):
         result = runner.invoke(app, ["inspect", name, "--json"])
         assert result.exit_code == 0, result.output

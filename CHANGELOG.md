@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- After an app crashed on a request, a form or order sent at the same moment could get a 502 error. Such requests now always get a connection of their own, and are still never sent twice.
+- The npm package was missing the script that collects errors from visitors' browsers.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

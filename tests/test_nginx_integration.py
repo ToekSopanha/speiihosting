@@ -7,13 +7,17 @@ public DNS changes are required for this local routing test.
 import os
 import shutil
 import socket
+import subprocess
 import sys
+import threading
+import time
 
 import httpx
 import pytest
 
-from speiihosting.config import SpeiiError
+from speiihosting.config import Service, SpeiiError
 from speiihosting.manager import Manager
+from speiihosting.nginx import Nginx
 
 NGINX = os.environ.get("SPEII_TEST_NGINX") or shutil.which("nginx")
 pytestmark = pytest.mark.skipif(not NGINX or os.name == "nt", reason="requires POSIX Nginx")
@@ -91,3 +95,87 @@ def test_real_nginx_spa_proxy_stop_deploy_and_rollback(
         assert "release one" in client.get("/").text
     manager.remove(front.name)
     manager.remove(other.name)
+
+
+class ClosingApp(threading.Thread):
+    """Answers one request, and hangs up when the same connection brings another one.
+
+    An app that crashes on a request does this: its answer arrives first, and the
+    connection closes a moment later.
+    """
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.seen: list[str] = []
+        self.start()
+
+    def run(self):
+        while True:
+            try:
+                connection = self.listener.accept()[0]
+            except OSError:
+                return
+            threading.Thread(target=self.answer, args=(connection,), daemon=True).start()
+
+    def answer(self, connection):
+        with connection, connection.makefile("rb") as request:
+            line = request.readline().decode()
+            length = 0
+            while (header := request.readline().decode().strip().lower()) != "":
+                if header.startswith("content-length:"):
+                    length = int(header.partition(":")[2])
+            request.read(length)
+            if line:
+                self.seen.append(line.rpartition(" ")[0])
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                request.readline()
+
+
+@pytest.mark.parametrize("strip_prefix", [True, False])
+def test_a_request_is_not_lost_when_the_app_closes_its_connection(
+    store, tmp_path, local_nginx, strip_prefix
+):
+    backend = ClosingApp()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    web = Service(
+        name="web",
+        type="frontend",
+        source=tmp_path,
+        backend="api",
+        api_strip_prefix=strip_prefix,
+        local_port=port,
+    )
+    api = Service(name="api", type="backend", source=tmp_path, port=backend.port)
+    (store.site("web") / "live").mkdir(parents=True)
+    nginx = Nginx(store)
+    nginx.apply({"web": web, "api": api})
+    process = subprocess.Popen(nginx.command("-g", "daemon off;"))
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+            wait_for(client)
+            sent = []
+            for method in ("POST", "POST", "GET", "POST", "PATCH", "GET", "PATCH", "PUT", "DELETE"):
+                for path in ("/orders/1", "/a%20b/%E1%9E%9F?x=1%202&y=a+b", "/line%0Abreak"):
+                    sent.append(f"{method} {'' if strip_prefix else '/api'}{path}")
+                    answer = client.request(method, "/api" + path)
+                    assert answer.status_code == 200, sent[-1]
+        # Each request arrived once, with the same address.
+        assert backend.seen == sent
+    finally:
+        process.terminate()
+        process.wait(10)
+        backend.listener.close()
+
+
+def wait_for(client) -> None:
+    for _ in range(100):
+        try:
+            client.get("/")
+            return
+        except httpx.TransportError:
+            time.sleep(0.05)
+    raise AssertionError("Nginx did not start")

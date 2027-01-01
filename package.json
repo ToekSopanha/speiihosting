@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {"type": "git", "url": "git+https://github.com/ToekSopanha/speiihosting.git"},
   "bin": {"speiihos": "dist/speiihos.cjs", "speiihosting": "dist/speiihos.cjs"},
-  "files": ["dist/speiihos.cjs", "src/speiihosting/*.py", "src/speiihosting/binaries.json", "src/speiihosting/webui/**", "pyproject.toml", "README.md", "documentation.md", "plan.txt", "LICENSE"],
+  "files": ["dist/speiihos.cjs", "src/speiihosting/*.py", "src/speiihosting/binaries.json", "src/speiihosting/errors.js", "src/speiihosting/webui/**", "pyproject.toml", "README.md", "documentation.md", "plan.txt", "LICENSE"],
   "engines": {"node": ">=18"},
   "scripts": {
     "build": "node scripts/build.cjs",
