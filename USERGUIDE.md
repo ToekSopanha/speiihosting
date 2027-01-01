@@ -2,7 +2,7 @@
 
 **Complete Step-by-Step Tutorial for Self-Hosting**
 
-Version 0.4.0 • Last Updated: 2026-10-20
+Version 0.5.0 • Last Updated: 2026-10-20
 
 ---
 
@@ -729,6 +729,21 @@ speiihos host-dynamic --subdomain nuxtapp --port 3000
 # Auto-detects Nuxt, runs: node .output/server/index.mjs
 ```
 
+### A Frontend and a Backend in One Folder
+
+In the desktop app, or after `speiihos app`, choose the main folder of a project like this:
+
+```
+my-project/
+  frontend/    React, Angular, Vue, or plain HTML
+  backend/     FastAPI, Flask, Express, ...
+```
+
+Both parts are hosted as one project with one address, and visitors reach the API at
+`/api`. Calls in your website to an address such as `http://localhost:8000` are changed
+to `/api` in the published copy only. In a terminal, host each part and connect them
+with `speiihos link`.
+
 ---
 
 ## 6. Hosting Private APIs
@@ -1237,6 +1252,9 @@ speiihos verify portfolio
 speiihos rollback portfolio
 ```
 
+Run it again to return to the newer version. An update without any change in your
+project folder keeps the older version, so you can still go back to it.
+
 The older code runs with your newest database and uploads. Only after
 `deploy --reset-data` does it bring the old ones back.
 
@@ -1401,6 +1419,26 @@ speiihos inspect api --json
   }
 }
 ```
+
+### The Logs Page in the App
+
+Open a project and choose **Logs**. A project with a frontend and a backend has
+**Frontend logs** and **Backend logs**. The number beside the name is how many different
+errors the last hour had.
+
+- **Time:** the last 15 minutes up to 7 days, all time, or your own dates. You can also
+  drag over the chart to see only that part.
+- **Source:** messages of your app, requests, visitors, browser errors or the build.
+- **Levels:** click Errors, Warnings or Info to show or hide them.
+- **Search:** every word must be in the entry. `-word` leaves entries out, and
+  `"two words"` must be together.
+- **What went wrong:** each error once, with the file and line in your code. Open it to
+  see everything. *Show every line* adds the steps inside libraries.
+
+Errors in your visitors' browsers are on the frontend's page. For that, SpeiiHosting adds
+a small script to your pages while it serves them. Your files do not change, and the
+reports stay on your computer. Turn it off at the bottom of that page if you do not want it.
+Web apps with their own server, such as Next.js, do not have this yet.
 
 ### Working with Logs
 

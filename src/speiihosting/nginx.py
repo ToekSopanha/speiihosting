@@ -4,6 +4,7 @@ import mimetypes
 import subprocess
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,20 @@ from .storage import Store, atomic_write
 from .system import quiet
 
 PROBE_PATH = "/.well-known/speiihosting"
+SCRIPT_PATH = PROBE_PATH + "/errors.js"
+ERROR_PATH = PROBE_PATH + "/error"
+
+
+@lru_cache(maxsize=8)
+def edits_pages(binary: str, changed: float) -> bool:
+    """Whether this Nginx can add a line to a page while it serves it."""
+    try:
+        result = subprocess.run(
+            [binary, "-V"], capture_output=True, text=True, timeout=10, **quiet()
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "http_sub_module" in result.stdout + result.stderr
 
 
 def quote(path: Path) -> str:
@@ -44,6 +59,13 @@ def proxy(port: int, prefix: str = "/", strip: bool = False, streaming: bool = F
 """
 
 
+def collects_errors(store: Store) -> bool:
+    from .doctor import find_binary
+
+    binary = find_binary("nginx", store)
+    return bool(binary) and edits_pages(binary, Path(binary).stat().st_mtime)
+
+
 def render_site(service: Service, services: dict[str, Service], store: Store) -> str:
     settings = store.settings()
     live = store.site(service.name) / "live"
@@ -56,7 +78,7 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
     text = f"""server {{
 {chr(10).join(listeners)}
     server_name {service.full_domain or "_"};
-    access_log {quote(store.home / "logs" / (service.name + ".access.log"))} combined;
+    access_log {quote(store.home / "logs" / (service.name + ".access.log"))} speii;
     location ~ (^|/)\\.(?!well-known(/|$)) {{ deny all; }}
 """
     if service.local_port:
@@ -82,10 +104,30 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
             text += f"    location = {prefix} {{ return 503; }}\n"
             text += f"    location ^~ {prefix}/ {{ return 503; }}\n"
     if service.type == "frontend":
+        script = ""
+        if service.browser_errors and collects_errors(store):
+            log = quote(store.home / "logs" / (service.name + ".browser.log"))
+            text += f"""    location = {SCRIPT_PATH} {{
+        access_log off;
+        default_type text/javascript;
+        alias {quote(store.home / "nginx/errors.js")};
+        add_header Cache-Control "no-cache";
+    }}
+    location = {ERROR_PATH} {{
+        limit_req zone=speii_errors burst=20 nodelay;
+        limit_req_log_level info;
+        access_log {log} speii_browser if=$speii_accepted;
+        add_header Cache-Control "no-store";
+        empty_gif;
+    }}
+"""
+            script = f"""
+        sub_filter "<head>" '<head><script src="{SCRIPT_PATH}"></script>';
+        sub_filter_last_modified on;"""
         text += f"""    root {quote(live)};
     index index.html;
     location ^~ /.well-known/ {{ try_files $uri =404; }}
-    location / {{ try_files $uri $uri/ /index.html; add_header Cache-Control "no-cache";
+    location / {{ try_files $uri $uri/ /index.html; add_header Cache-Control "no-cache";{script}
 {headers}    }}
     location ~* "[.-][a-f0-9]{{8,64}}\\.(js|css|png|jpg|jpeg|gif|svg|woff2?|ico)$" {{
         try_files $uri =404;
@@ -93,7 +135,7 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
 {headers}    }}
     location ~* ^/(assets|static)/.*\\.(js|css|png|jpg|jpeg|gif|svg|woff2?|ico)$ {{
         try_files $uri =404;
-        add_header Cache-Control "public, max-age=3600";
+        add_header Cache-Control "no-cache";
 {headers}    }}
 """
     elif service.port:
@@ -185,6 +227,14 @@ http {{
     server_names_hash_bucket_size 128;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy same-origin always;
+    # Nginx's "combined" format and the time that the answer took.
+    log_format speii '$remote_addr - $remote_user [$time_local] "$request" $status '
+                     '$body_bytes_sent "$http_referer" "$http_user_agent" $request_time';
+    log_format speii_browser escape=json
+        '{{"time":"$time_iso8601","args":"$args","agent":"$http_user_agent"}}';
+    map $status $speii_accepted {{ default 0; 200 1; }}
+    # A broken page, or a prankster, must not fill the disk.
+    limit_req_zone $binary_remote_addr zone=speii_errors:1m rate=30r/m;
     access_log {quote(self.store.home / "logs/nginx_access.log")} combined;
     client_body_temp_path {quote(self.root / "client_temp")};
     proxy_temp_path {quote(self.root / "proxy_temp")};
@@ -236,6 +286,8 @@ http {{
         try:
             revision = uuid.uuid4().hex
             atomic_write(self.conf, self.main_config(services, revision))
+            script = (Path(__file__).parent / "errors.js").read_text(encoding="utf-8")
+            atomic_write(self.root / "errors.js", script)
             for path in self.sites.iterdir():
                 if path.suffix in {".conf", ".disabled"}:
                     path.unlink()

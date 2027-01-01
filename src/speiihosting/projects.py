@@ -34,8 +34,12 @@ EXCLUDED = {
     ".cache",
     ".turbo",
     ".nuxt",
+    ".angular",
+    ".parcel-cache",
     ".DS_Store",
 }
+# Where build tools put finished pages.
+OUTPUTS = {"dist", "build", "out", ".output"}
 
 
 def manifest(path: Path) -> dict:
@@ -153,6 +157,63 @@ def executable(name: str) -> str:
     return value
 
 
+# app = FastAPI(...), also as app: FastAPI = fastapi.FastAPI(...)
+PYTHON_APP = re.compile(r"^(\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)?(FastAPI|Flask)\s*\(", re.MULTILINE)
+PYTHON_IMPORT = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_]\w*)", re.MULTILINE)
+
+
+def python_app(path: Path) -> tuple[str, str, str] | None:
+    """A FastAPI or Flask app as (framework, "module:variable", folder to run it from)."""
+    names = ("main.py", "app.py", "server.py", "api.py", "wsgi.py")
+    files = [path / name for name in names]
+    for name in (*names, "__init__.py"):
+        files += [*sorted(path.glob(f"*/{name}")), *sorted(path.glob(f"src/*/{name}"))]
+    for file in files:
+        folder = file.parent.relative_to(path)
+        if not file.is_file() or any(
+            part in EXCLUDED or part.startswith((".", "test")) for part in folder.parts
+        ):
+            continue
+        # With its own list of packages it is a project of its own.
+        if folder.parts and any(
+            (file.parent / name).is_file() for name in ("requirements.txt", "pyproject.toml")
+        ):
+            continue
+        code = packages.read_text(file)
+        found = PYTHON_APP.search(code)
+        if not found:
+            continue
+        module = ".".join(folder.parts if file.stem == "__init__" else (*folder.parts, file.stem))
+        # "import database" next to this file only works when it is run from there.
+        beside = {
+            item.stem
+            for item in file.parent.iterdir()
+            if item.suffix == ".py" or (item / "__init__.py").is_file()
+        } - {item.stem for item in path.iterdir()}
+        if folder.parts and file.stem != "__init__" and beside & set(PYTHON_IMPORT.findall(code)):
+            return found[2], f"{file.stem}:{found[1]}", folder.as_posix()
+        return found[2], f"{module}:{found[1]}", ""
+    return None
+
+
+def serve_python(framework: str, app: str, folder: str, port: str) -> tuple[list[str], list[str]]:
+    if framework == "FastAPI":
+        place = ["--app-dir", folder] if folder else []
+        address = ["--host", "127.0.0.1", "--port", port]
+        return ["{python}", "-m", "uvicorn", app, *place, *address], ["uvicorn"]
+    if os.name == "nt":
+        start = ["-m", "waitress"]
+        if folder:
+            start = [
+                "-c",
+                f"import sys; sys.path.insert(0, {folder!r}); "
+                "from waitress.runner import run; run()",
+            ]
+        return ["{python}", *start, f"--listen=127.0.0.1:{port}", app], ["waitress"]
+    place = ["--pythonpath", folder] if folder else []
+    return ["{python}", "-m", "gunicorn", app, *place, "--bind", f"127.0.0.1:{port}"], ["gunicorn"]
+
+
 def detect(service: Service, path: Path) -> tuple[list[str], list[str]]:
     """Return a command and extra Python runtime dependencies."""
     if service.custom_command:
@@ -189,6 +250,9 @@ def detect(service: Service, path: Path) -> tuple[list[str], list[str]]:
     if (path / "artisan").exists():
         service.framework = "Laravel"
         return [executable("php"), "artisan", "serve", "--host=127.0.0.1", f"--port={port}"], []
+    if service.type != "bot" and (found := python_app(path)):
+        service.framework = found[0]
+        return serve_python(*found, port)
     for filename in (
         ("bot.py", "main.py", "app.py") if service.type == "bot" else ("main.py", "app.py")
     ):
@@ -197,28 +261,11 @@ def detect(service: Service, path: Path) -> tuple[list[str], list[str]]:
             continue
         code = packages.read_text(file)
         service.framework = "Python"
-        if service.type != "bot" and re.search(r"\bFastAPI\s*\(", code):
-            service.framework = "FastAPI"
-            return [
-                "{python}",
-                "-m",
-                "uvicorn",
-                f"{file.stem}:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                port,
-            ], ["uvicorn"]
-        if service.type != "bot" and re.search(r"\bFlask\s*\(", code):
-            service.framework = "Flask"
-            module = f"{file.stem}:app"
-            if os.name == "nt":
-                return ["{python}", "-m", "waitress", f"--listen=127.0.0.1:{port}", module], [
-                    "waitress"
-                ]
-            return ["{python}", "-m", "gunicorn", module, "--bind", f"127.0.0.1:{port}"], [
-                "gunicorn"
-            ]
+        for framework in ("FastAPI", "Flask"):
+            # Made in another way, for example inside an if block.
+            if service.type != "bot" and re.search(rf"\b{framework}\s*\(", code):
+                service.framework = framework
+                return serve_python(framework, f"{file.stem}:app", "", port)
         return ["{python}", "-u", filename], []
     raise SpeiiError("Could not detect a runnable project. Supply --run 'your command'.")
 
@@ -241,7 +288,37 @@ def private_file(name: str) -> bool:
     )
 
 
-def copy_source(source: Path, destination: Path, *, public: bool = False) -> None:
+def fingerprint(service: Service, secrets: Path) -> str:
+    """The version in the project folder. An update with the same one changes nothing.
+
+    A build can read the secret settings too, so they are part of it.
+    """
+    digest = hashlib.sha256(repr([service.custom_command, service.build_command]).encode())
+    if secrets.is_file():
+        digest.update(secrets.read_bytes())
+    rebuilt = service.type == "frontend" and bool(
+        service.build_command or has_build(service.source)
+    )
+    for current, directories, names in os.walk(service.source):
+        skipped = ignore(current, [*directories, *names])
+        if rebuilt and Path(current) == service.source:
+            skipped |= OUTPUTS
+        directories[:] = sorted(name for name in directories if name not in skipped)
+        for name in sorted(set(names) - skipped):
+            path = Path(current) / name
+            digest.update(path.relative_to(service.source).as_posix().encode() + b"\0")
+            info = path.stat()
+            if info.st_size > 8_000_000:
+                digest.update(repr((info.st_size, info.st_mtime_ns)).encode())
+            else:
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def copy_source(
+    source: Path, destination: Path, *, public: bool = False, without: Path | None = None
+) -> None:
+    """without: a folder inside that belongs to another project."""
     if destination == source or source in destination.parents:
         raise SpeiiError("The hosting data directory must be outside the source project.")
 
@@ -250,6 +327,8 @@ def copy_source(source: Path, destination: Path, *, public: bool = False) -> Non
         ignored = ignore(directory, names)
         if public:
             ignored |= {name for name in names if private_file(name)}
+        if without:
+            ignored |= {name for name in names if Path(directory) / name == without}
         for name in set(names) - ignored:
             item = Path(directory) / name
             if item.is_symlink() and item.is_dir():
@@ -311,14 +390,19 @@ def prepare(service: Service, candidate: Path, site: Path, log: Path, install: b
         found, unknown = packages.needed(candidate)
         extras = [*found, *(name for name in extras if name not in found)]
         if found or unknown:
-            with log.open("a", encoding="utf-8") as output:
-                output.write("No requirements.txt. ")
-                output.write(f"Installing what your code uses: {', '.join(extras) or 'nothing'}.\n")
-                if unknown:
-                    output.write(
-                        f"Not known: {', '.join(unknown)}. If your project does not start, "
-                        "add a requirements.txt file with these packages.\n"
-                    )
+            from .process import note
+
+            note(
+                log,
+                "No requirements.txt. "
+                f"Installing what your code uses: {', '.join(extras) or 'nothing'}.",
+            )
+            if unknown:
+                note(
+                    log,
+                    f"Not known: {', '.join(unknown)}. If your project does not start, "
+                    "add a requirements.txt file with these packages.",
+                )
     if python_project and install and service.strict_dependencies and not requirements.exists():
         raise SpeiiError(
             "Strict Python installs require a pinned requirements.lock or requirements.txt with SHA-256 hashes."
@@ -437,6 +521,18 @@ class Release:
             self.previous.rename(self.live)
         if self.obsolete.exists():
             self.obsolete.rename(self.previous)
+
+    def keep_older(self) -> None:
+        """Forget the release that was just replaced, and keep the one before it.
+
+        Every step can be interrupted: recovery finishes a committed promotion.
+        """
+        if self.previous.exists():
+            self.previous.rename(self.candidate)
+        if self.obsolete.exists():
+            self.obsolete.rename(self.previous)
+        if self.candidate.exists():
+            shutil.rmtree(self.candidate)
 
     def finish(self) -> None:
         if self.obsolete.exists():

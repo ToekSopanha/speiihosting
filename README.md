@@ -1,4 +1,4 @@
-<!-- version:0.4.0 -->
+<!-- version:0.5.0 -->
 
 <div align="center">
 
@@ -17,7 +17,7 @@ Free and open source. There is also [an app for Ubuntu](#ubuntu). On a Mac or an
 [![Python 3.10 or newer](https://img.shields.io/badge/python-3.10+-43953a.svg)](https://www.python.org/downloads/)
 [![Runs on Windows, macOS and Linux](https://img.shields.io/badge/runs_on-Windows_·_macOS_·_Linux-43953a.svg)](#install)
 
-[See it work](#see-it-work) · [How it works](#how-it-works) · [Install](#install) · [Commands](#use-it-from-the-command-line) · [User guide](USERGUIDE.md)
+[See it work](#see-it-work) · [Find mistakes](#find-what-went-wrong) · [How it works](#how-it-works) · [Install](#install) · [Commands](#use-it-from-the-command-line) · [User guide](USERGUIDE.md)
 
 </div>
 
@@ -54,10 +54,27 @@ The name comes from **ស្ពៃ** (*spei*), Khmer for mustard greens: easy to
 </p>
 
 - **Looks after your projects.** They restart after a crash and come back when the computer does.
-- **Safe updates.** A new version is built first and only then swapped in. If it fails, the old one stays. You can also go back one version.
+- **Frontend and backend together.** Choose the main folder of a project with `frontend/` and `backend/` inside. Both go online as one project, already connected.
+- **Safe updates.** A new version is built first and only then swapped in. If it fails, the old one stays. You can also go back one version, and return to the newer one.
 - **You choose who can open a site.** Anyone with a free address, only this computer, or your own domain.
 - **Private by default.** APIs and bots have no public address. Secret settings stay on your computer.
-- **Easy to look inside.** See visitors, messages and build logs in the same window.
+- **Easy to find mistakes.** Search the logs by time, level and words. Errors show the file and line in your code.
+
+## Find what went wrong
+
+Every project has a **Logs** page in the style of Grafana and Loki, with nothing to set up. A project with a frontend and a backend has one page for each.
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="assets/logs-dark.png">
+<img src="assets/logs-light.png" alt="The Backend logs page: filters for time, source and words, a chart of errors, warnings and other messages over 24 hours, and two errors with the file, line and request that caused them.">
+</picture>
+</p>
+
+- **Filter by date and time.** From the last 15 minutes to dates you choose, or drag over the chart to see one part of it.
+- **Search by words, level and source.** `-word` leaves something out. New messages appear by themselves.
+- **Errors in plain words.** Each one is listed once, with how often it happened, the line in your code and the request that caused it. Common ones also say what to do.
+- **Errors in your visitors' browsers too.** A broken button or a missing picture shows up in the website's logs. For this, a small script is added to your pages while they are served. Your files do not change, the reports stay on your computer, and you can turn it off on that page. Apps with their own server, such as Next.js, do not have this yet.
 
 ## How it works
 
@@ -114,9 +131,10 @@ speiihos app                            # open it in your browser
 ## Good to know
 
 - **Your computer is the server**, so you pay nothing for a cloud server. Your sites are online while it is on, awake and connected.
-- **Free addresses are for sharing and testing.** Cloudflare needs from one minute to fifteen to publish one, makes no uptime promise, and the address changes when hosting restarts. Use your own domain for a permanent site.
+- **Free addresses are for sharing and testing.** Cloudflare needs from one minute to fifteen to publish one, makes no uptime promise, and the address changes when hosting restarts. [Its limits](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) are 200 requests at the same time and no live event streams (SSE). Use your own domain for a permanent site.
 - **Your project's own packages are downloaded** the first time you add it, so you need the internet then. A Python project without a `requirements.txt` gets the well-known packages its code uses, such as Flask or python-telegram-bot.
 - **Your app's data stays when you update.** SQLite databases such as `app.db`, and folders such as `uploads/`, are kept. To start again with the files in your project folder, press **Reset saved data**.
+- **You can choose where hosted copies are kept**, for example on another drive. Do it on the first screen or in **Settings**, before you add a project.
 - **PHP and databases such as MySQL are not included.** SQLite works, because Python brings it. Your app can also use a database that already runs on your computer or online: put its `DATABASE_URL` in **Secret settings**.
 - **Uploads stop at 100 MB** on Cloudflare's free plan.
 - **The developer sees some information**, so illegal sites can be found: your IP address with its approximate location, your computer's model and system, and the sites and bots you put online. Never your files, passwords or secret settings. [The full list](RULES.md#what-the-app-tells-its-developer).
@@ -267,6 +285,8 @@ speiihos host-back --port 8000 --isolation podman \
   data/           the SPEII_DATA_DIR folder
   environments/   Python packages
 ```
+
+If you chose another data folder in the app, `sites/` is in its `SpeiiHosting` folder instead.
 
 An update replaces your code and keeps what your app saved next to it, such as `app.db`, `uploads/` or a changed `data.json`. `speiihos deploy my-app --reset-data` replaces those too, and `rollback` undoes that. Your app can also save in the `SPEII_DATA_DIR` folder, which no update or reset touches.
 

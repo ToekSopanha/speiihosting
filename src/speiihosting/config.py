@@ -139,6 +139,13 @@ class Service(BaseModel):
     public_verified: bool = False
     public_verified_at: datetime | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # When these files were taken from the project folder, and a digest of them.
+    released_at: datetime | None = None
+    revision: str | None = None
+    # Collect the errors that happen in visitors' browsers, for the Logs page.
+    browser_errors: bool = True
+    # An API that is hosted together with this website, as one project.
+    part_of: str | None = None
 
     _name = field_validator("name")(valid_name)
     _domain = field_validator("full_domain")(valid_domain)

@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from .cloudflare import QuickTunnel
 from .config import Service
 from .process import alive
 from .storage import Store, read_json
 from .transactions import tree_bytes
+
+
+def moment(text: str) -> datetime:
+    # Python 3.10 does not read the "Z" that the registry uses for UTC.
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
@@ -53,6 +60,15 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
             for front in store.services().values()
             if front.backend == service.name
         )
+    older = None
+    if (site / "previous").is_dir():
+        text = (read_json(site / "previous.json", None) or {}).get("released_at")
+        taken, since = moment(text) if text else None, service.released_at
+        older = {
+            "released_at": taken.isoformat() if taken else None,
+            # After going back, the version that was replaced is the newer one.
+            "newer": bool(taken and (since is None or taken > since)),
+        }
     return {
         "name": service.name,
         "type": service.type,
@@ -66,7 +82,10 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         "local_url": f"http://127.0.0.1:{listener}" if listener else None,
         "framework": service.framework,
         "external": service.external,
-        "rollback_available": (site / "previous").is_dir(),
+        "rollback_available": older is not None,
+        "released_at": service.released_at.isoformat() if service.released_at else None,
+        "previous": older,
+        "part_of": service.part_of,
         "desired_status": service.status,
         "blocked": bool(state.get("blocked")),
         "status": state.get("status", "inactive" if service.status == "running" else "stopped"),

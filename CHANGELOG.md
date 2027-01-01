@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- **A website and its API in one folder.** Choose a folder that holds, for example, `frontend/` and `backend/`, and the app hosts both as one project with one address. Visitors reach the API at `/api`. Both parts are updated, stopped, taken back a version and removed together, and a failed update leaves both as they were. A website that calls its API at an address such as `http://localhost:8000` works online too: the published copy uses `/api` instead, and your own files do not change.
+- FastAPI and Flask apps inside a package, such as `app/main.py`, start without a start command. So do apps whose variable is not called `app`.
+- Choose your own data folder, on the first screen or in Settings, while you have no projects. Settings and saved files move along. The app refuses folders that hosting cannot work from, such as network drives, OneDrive, or on Windows a path with letters other than English ones, and says why.
+- **New Logs page, in the style of Grafana and Loki.** Filter by time (from the last 15 minutes to dates you choose), by source, by level, and by words; `-word` leaves something out. A chart shows errors, warnings and the rest over time; drag over it to see only that part. New entries appear by themselves. A project with a frontend and a backend has a page for each.
+- **Errors are explained.** The same error is listed once, with how often it happened, the file and line in your own code, and the request that caused it. Steps inside libraries are folded away. Common ones, such as a missing package, say what to do.
+- **Errors in visitors' browsers.** The frontend's page lists JavaScript errors and files that could not load. A small script is added to your pages while they are served; your files do not change, and what it collects stays on your computer. You can turn it off on that page.
+- Cloudflare's limits for a free address are shown in small text under the link.
+- The app shows which version is in use and the time of the one you can go back to.
+
+### Changed
+- Messages and build output are saved with the date and time of each line.
+- The web server's settings are renewed when a new version starts, so existing sites get its improvements too.
+- The app uses the whole window on a large screen: pages are centered and have two columns.
+- After an update that changed nothing, the app says so.
+- An app that is still starting is no longer shown in red.
+- Files in `assets/` and `static/` are checked for a newer version at every visit. Browsers could show an old one for an hour after an update.
+
+### Fixed
+- **Going back to the previous version.** Updating a project that had not changed replaced the older version with a copy of the one in use, so going back changed nothing. The older version now stays. After going back, the button says that it returns to the newer version; before, a second click did that without telling you.
+- Going back also clears Cloudflare's cache for a site on your own domain.
+- **Updating while the app is open.** On Windows computers with an ARM processor the installer could not close the app, and stopped after it had already removed most of the old version. It now closes the app before it changes anything, and changes nothing when it cannot.
+- The desktop icon was blank when the Windows desktop is a shared folder, as in Parallels. Installing this version repairs it.
+
 ## [0.4.0] - 2027-01-01
 
 ### Added

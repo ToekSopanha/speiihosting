@@ -15,6 +15,9 @@ from .config import Service, Settings, SpeiiError, upgrade_service, valid_name
 # that is being replaced. Both last an instant, so they are worth another try.
 SHARES_FILES = os.name != "nt"
 PATIENCE_SECONDS = 3
+HOME_VARIABLE = "SPEIIHOSTING_HOME"
+# In the usual data folder, when the user chose another one: see location.py.
+POINTER = "location.json"
 
 
 def patiently(action):
@@ -109,14 +112,30 @@ def file_lock(path: Path, timeout: float = 30, busy: str | None = None):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def default_home() -> Path:
+    return Path("~/.speiihosting").expanduser().resolve()
+
+
+def chosen_home() -> Path:
+    if value := os.environ.get(HOME_VARIABLE):
+        return Path(value)
+    value = read_json(default_home() / POINTER, None)
+    if value is None:
+        return default_home()
+    home = Path(value["home"])
+    if not home.is_dir():
+        # Starting over in an empty folder would look as if every project was lost.
+        raise SpeiiError(
+            f"Your data folder {home} is missing. If it is on another drive, connect it "
+            "and open SpeiiHosting again."
+        )
+    return home
+
+
 class Store:
     def __init__(self, home: Path | None = None, *, create: bool = True):
         self._cache: dict[str, tuple[tuple, object]] = {}
-        self.home = (
-            (home or Path(os.environ.get("SPEIIHOSTING_HOME", "~/.speiihosting")))
-            .expanduser()
-            .resolve()
-        )
+        self.home = (home or chosen_home()).expanduser().resolve()
         if create:
             self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
             if os.name != "nt":

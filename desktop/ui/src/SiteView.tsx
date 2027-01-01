@@ -1,9 +1,43 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, type Job, type Service, type State, type Visibility } from "./api";
+import { LogsPage } from "./LogsPage";
 import { Confirm, Copy, Dot, Logs, Notice, useAction } from "./parts";
-import { activeJob, KINDS, statusOf } from "./status";
+import { activeJob, apiOf, KINDS, statusOf } from "./status";
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+
+/** today 21:28, or 3 Jan 21:28 */
+function when(moment: string): string {
+  const date = new Date(moment);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === new Date().toDateString()) return `today ${time}`;
+  return `${date.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
+function Versions({ service, busy, onChange }: { service: Service; busy: boolean; onChange: () => void }) {
+  const { previous } = service;
+  const date = previous?.released_at ? ` (${when(previous.released_at)})` : "";
+  return (
+    <section>
+      <h2>Version</h2>
+      {service.released_at && (
+        <p>
+          In use: the version from <b>{when(service.released_at)}</b>.
+        </p>
+      )}
+      {previous?.newer && (
+        <Notice tone="info">You went back to an older version. Your newer one is kept until the next update.</Notice>
+      )}
+      {previous ? (
+        <button type="button" onClick={onChange} disabled={busy}>
+          {previous.newer ? `Return to the newer version${date}` : `Go back to the previous version${date}`}
+        </button>
+      ) : (
+        <p className="soft">After you change your project and update it, you can go back to this version here.</p>
+      )}
+    </section>
+  );
+}
 
 function Address({ service, ready, act }: { service: Service; ready: boolean; act: ReturnType<typeof useAction> }) {
   const address = service.visibility === "local" ? service.local_url : service.url;
@@ -20,6 +54,15 @@ function Address({ service, ready, act }: { service: Service; ready: boolean; ac
       >
         Open
       </button>
+      {service.visibility === "quick" && (
+        <small>
+          Cloudflare's limits for a free address: 200 requests at the same time, no live event streams (SSE), no uptime
+          promise, and a new address after a restart.{" "}
+          <button type="button" className="link" onClick={() => void act.run(() => api.open("limits"))}>
+            Read more
+          </button>
+        </small>
+      )}
     </div>
   );
 }
@@ -74,8 +117,9 @@ function Visitors({ service, state, act }: { service: Service; state: State; act
       )}
       {service.visibility === "quick" && (
         <p className="soft">
-          The free address changes when hosting restarts.{" "}
-          {state.settings.domain ? "Use your domain for a permanent one." : "Add your own domain in Settings for a permanent one."}
+          {state.settings.domain
+            ? "Use your domain for a permanent address."
+            : "Add your own domain in Settings for a permanent address."}
           {!service.stages.address_ready && service.url && (
             <>
               {" "}
@@ -92,7 +136,7 @@ function Visitors({ service, state, act }: { service: Service; state: State; act
 }
 
 function Connections({ service, state, act }: { service: Service; state: State; act: ReturnType<typeof useAction> }) {
-  const apis = state.services.filter((other) => other.type === "backend");
+  const apis = state.services.filter((other) => other.type === "backend" && !other.part_of);
   const link = service.routes.find((route) => route.backend);
   const [backend, setBackend] = useState(apis[0]?.name ?? "");
   const [prefix, setPrefix] = useState("/api");
@@ -196,12 +240,47 @@ function Secrets({ service }: { service: Service }) {
   );
 }
 
-const TABS = ["Overview", "Logs", "Secret settings"] as const;
+/** How many different errors the last hour had in each part of a project, for the tabs. */
+function useErrors(parts: string[]) {
+  const [errors, setErrors] = useState<Record<string, number>>({});
+  const names = parts.join(" ");
+  useEffect(() => {
+    let current = true;
+    let timer = 0;
+    const load = async () => {
+      if (!document.hidden) {
+        for (const name of names.split(" ")) {
+          try {
+            const { problems } = await api.searchLogs(name, { last: "3600", limit: "0" });
+            if (current) setErrors((old) => ({ ...old, [name]: problems.length }));
+          } catch {
+            // The project can be gone by now.
+          }
+        }
+      }
+      if (current) timer = window.setTimeout(load, 10_000);
+    };
+    void load();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [names]);
+  return errors;
+}
 
 export function SiteView({ service, state, lastJob }: { service: Service; state: State; lastJob?: Job }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
+  const [tab, setTab] = useState("Overview");
   const web = service.type === "frontend" || service.type === "dynamic";
-  const [log, setLog] = useState(service.type === "frontend" ? "visitors" : "app");
+  const backend = apiOf(service, state);
+  // The part that runs code: it prints messages, saves data and reads secret settings.
+  const program = backend ?? (service.type === "frontend" ? null : service);
+  // Each part has its own page of logs.
+  const pages = backend
+    ? [["Frontend logs", service.name], ["Backend logs", backend.name]]
+    : [["Logs", service.name]];
+  const errors = useErrors(pages.map(([, part]) => part));
+  const [source, setSource] = useState("");
   const [removing, setRemoving] = useState(false);
   const [eraseData, setEraseData] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -209,24 +288,24 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
   const act = useAction();
   const status = statusOf(service, state);
   const busy = act.busy || Boolean(activeJob(state, service.name));
+  const complete = service.source_exists && (backend?.source_exists ?? true);
   const stopped = service.desired_status === "stopped";
   const job = (action: string, values = {}) => () => void act.run(() => api.act(service.name, action, values));
   const failed = lastJob?.status === "failed" && dismissed !== lastJob.id ? lastJob : null;
 
-  const logKinds = [
-    ...(service.type === "frontend" ? [] : [["app", "Messages"]]),
-    ...(web ? [["visitors", "Visitors"]] : []),
-    ["build", "Build"],
-    ...(service.visibility === "quick" ? [["tunnel", "Connection"]] : []),
-  ];
+  const logs = pages.find(([label]) => label === tab);
+  const show = (label: string, kind = "") => {
+    setSource(kind);
+    setTab(label);
+  };
 
   return (
     <article className="page wide">
       <header>
         <h1>{service.name}</h1>
         <p className="soft">
-          {KINDS[service.type].name}
-          {!["custom", "Python"].includes(service.framework) && ` · ${service.framework}`}
+          {backend ? "Website and API" : KINDS[service.type].name}
+          {!["custom", "Python"].includes((program ?? service).framework) && ` · ${(program ?? service).framework}`}
         </p>
       </header>
 
@@ -249,13 +328,13 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
           <p>
             <b>That did not work.</b> {failed.error}
           </p>
-          {failed.action === "deploy" && <p>The version that worked before is still in use.</p>}
+          {["deploy", "rollback"].includes(failed.action) && <p>The version that worked before is still in use.</p>}
           <div className="row">
             <button
               type="button"
               onClick={() => {
-                setTab("Logs");
-                setLog(failed.action === "deploy" ? "build" : "app");
+                const [label] = pages.find(([, part]) => errors[part]) ?? pages[0];
+                show(label, failed.action === "deploy" ? "build" : "");
               }}
             >
               Show logs
@@ -274,7 +353,7 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
       {act.error && <Notice tone="bad">{act.error}</Notice>}
 
       <div className="row actions">
-        <button type="button" onClick={job("deploy")} disabled={busy || !service.source_exists}>
+        <button type="button" onClick={job("deploy")} disabled={busy || !complete}>
           Update from folder
         </button>
         {stopped ? (
@@ -294,31 +373,53 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
       </div>
 
       <nav className="tabs" role="tablist">
-        {TABS.map((name) => (
-          <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
-            {name}
-          </button>
-        ))}
+        {["Overview", ...pages.map(([label]) => label), "Secret settings"].map((name) => {
+          const wrong = errors[pages.find(([label]) => label === name)?.[1] ?? ""];
+          return (
+            <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => show(name)}>
+              {name}
+              {wrong > 0 && (
+                <i className="wrongs" title="Different errors in the last hour">
+                  {wrong}
+                </i>
+              )}
+            </button>
+          );
+        })}
       </nav>
 
       {tab === "Overview" && (
-        <>
+        <div className="columns">
           {web && <Visitors service={service} state={state} act={act} />}
-          {web && <Connections service={service} state={state} act={act} />}
+          {web && !backend && <Connections service={service} state={state} act={act} />}
           <section>
             <h2>Details</h2>
             <dl>
-              <dt>Project folder</dt>
-              <dd>
-                <span className="path">{service.source}</span>
-                {service.source_exists ? (
-                  <button type="button" className="link" onClick={() => void act.run(() => api.open("folder", service.name))}>
-                    Open
-                  </button>
-                ) : (
-                  <span className="wrong">This folder has moved or was deleted.</span>
-                )}
-              </dd>
+              {(backend ? [service, backend] : [service]).map((part) => (
+                <Fragment key={part.name}>
+                  <dt>{!backend ? "Project folder" : part === backend ? "API folder" : "Website folder"}</dt>
+                  <dd>
+                    <span className="path">{part.source}</span>
+                    {part.source_exists ? (
+                      <button type="button" className="link" onClick={() => void act.run(() => api.open("folder", part.name))}>
+                        Open
+                      </button>
+                    ) : (
+                      <span className="wrong">This folder has moved or was deleted.</span>
+                    )}
+                  </dd>
+                </Fragment>
+              ))}
+              {backend && (
+                <>
+                  <dt>Connection</dt>
+                  <dd>
+                    <span>
+                      Visitors reach the API at <code>{service.routes[0].path}</code>
+                    </span>
+                  </dd>
+                </>
+              )}
               {service.local_url && service.visibility !== "local" && (
                 <>
                   <dt>On this computer</dt>
@@ -332,26 +433,24 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
                   </dd>
                 </>
               )}
-              {service.type !== "frontend" && !stopped && (
+              {program && !stopped && (
                 <>
                   <dt>Using now</dt>
                   <dd>
-                    {megabytes(service.memory_bytes)} memory, {service.cpu_percent.toFixed(1)}% processor
+                    {megabytes(program.memory_bytes)} memory, {program.cpu_percent.toFixed(1)}% processor
                   </dd>
                   <dt>Restarts</dt>
-                  <dd>{service.restarts || "None"}</dd>
+                  <dd>{program.restarts || "None"}</dd>
                 </>
               )}
             </dl>
           </section>
+          <Versions service={service} busy={busy} onChange={job("rollback")} />
           <section>
             <h2>More</h2>
             <div className="row">
-              <button type="button" onClick={job("rollback")} disabled={busy || !service.rollback_available}>
-                Go back to the previous version
-              </button>
-              {service.type !== "frontend" && (
-                <button type="button" onClick={() => setResetting(true)} disabled={busy || !service.source_exists}>
+              {program && (
+                <button type="button" onClick={() => setResetting(true)} disabled={busy || !complete}>
                   Reset saved data
                 </button>
               )}
@@ -359,25 +458,14 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
                 Remove project
               </button>
             </div>
-            {service.type !== "frontend" && (
+            {program && (
               <p className="soft">An update changes your code. The database and files your app saved stay.</p>
             )}
           </section>
-        </>
+        </div>
       )}
-      {tab === "Logs" && (
-        <section>
-          <div className="segments" role="radiogroup" aria-label="Log">
-            {logKinds.map(([kind, label]) => (
-              <button key={kind} type="button" role="radio" aria-checked={log === kind} onClick={() => setLog(kind)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <Logs name={service.name} kind={log} />
-        </section>
-      )}
-      {tab === "Secret settings" && <Secrets key={service.name} service={service} />}
+      {logs && <LogsPage key={`${logs[1]} ${source}`} name={logs[1]} first={source} />}
+      {tab === "Secret settings" && <Secrets key={service.name} service={program ?? service} />}
 
       {resetting && (
         <Confirm
@@ -410,14 +498,23 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
   );
 }
 
-const STEPS = ["Copying and preparing your project", "Starting it and checking that it answers"];
-
 export function JobView({ job, onRetry, onClose }: { job: Job; onRetry?: () => void; onClose: () => void }) {
-  const current = STEPS.indexOf(job.step ?? "");
+  const current = job.steps.indexOf(job.step ?? "");
   const failed = job.status === "failed";
-  // Show the log of the step that is running, or that failed, until the user picks one.
-  const [chosen, setLog] = useState<string | null>(null);
-  const log = chosen ?? (current === 1 ? "app" : "build");
+  const [part, setPart] = useState<string | null>(null);
+  // With an API, its two steps come first.
+  const logs = job.api
+    ? [
+        ["build", job.api],
+        ["app", job.api],
+        ["build", job.name],
+      ]
+    : [
+        ["build", job.name],
+        ["app", job.name],
+      ];
+  const [kind, owner] = logs[Math.min(Math.max(current, 0), logs.length - 1)];
+  const shown = part ?? owner;
   return (
     <article className="page wide">
       <header>
@@ -428,7 +525,7 @@ export function JobView({ job, onRetry, onClose }: { job: Job; onRetry?: () => v
         <Notice tone="bad">{job.error}</Notice>
       ) : (
         <ol className="steps">
-          {STEPS.map((step, index) => (
+          {job.steps.map((step, index) => (
             <li key={step} className={index < current ? "past" : index === current ? "now" : ""}>
               {step}
             </li>
@@ -447,19 +544,22 @@ export function JobView({ job, onRetry, onClose }: { job: Job; onRetry?: () => v
               Close
             </button>
           </div>
-          <div className="segments" role="radiogroup" aria-label="Log">
-            {[
-              ["build", "Build"],
-              ["app", "Messages"],
-            ].map(([kind, label]) => (
-              <button key={kind} type="button" role="radio" aria-checked={log === kind} onClick={() => setLog(kind)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          {job.api && (
+            <div className="segments" role="radiogroup" aria-label="Part">
+              {[
+                [job.name, "Frontend logs"],
+                [job.api, "Backend logs"],
+              ].map(([name, label]) => (
+                <button key={name} type="button" role="radio" aria-checked={shown === name} onClick={() => setPart(name)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <LogsPage key={shown} name={shown} />
         </>
       )}
-      <Logs name={job.name} kind={log} />
+      {!failed && <Logs name={owner} kind={kind} />}
     </article>
   );
 }

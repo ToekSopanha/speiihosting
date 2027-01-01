@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import psutil
@@ -24,13 +25,25 @@ STABLE_SECONDS = 60
 MAX_RETRY_SECONDS = 300
 
 
+# Lines that this program adds to a project's own messages.
+OURS = "SpeiiHosting: "
+STAMPED = "%(asctime)s %(message)s"
+
+
+class Stamp(logging.Formatter):
+    def formatTime(self, record, datefmt=None) -> str:
+        """2027-01-01T22:31:04.123+07:00: clear to people, and exact anywhere."""
+        moment = datetime.fromtimestamp(record.created).astimezone()
+        return moment.isoformat(timespec="milliseconds")
+
+
 def logger_for(path: Path, layout: str = "%(message)s") -> logging.Logger:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     logger = logging.Logger(str(path))
     handler = logging.handlers.RotatingFileHandler(
         path, maxBytes=LOG_BYTES, backupCount=1, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter(layout))
+    handler.setFormatter(Stamp(layout))
     logger.addHandler(handler)
     return logger
 
@@ -39,6 +52,13 @@ def close_logger(logger: logging.Logger) -> None:
     for handler in list(logger.handlers):
         handler.close()
         logger.removeHandler(handler)
+
+
+def note(path: Path, text: str) -> None:
+    """Add one line to a log that nothing else has open."""
+    logger = logger_for(path, STAMPED)
+    logger.info(text)
+    close_logger(logger)
 
 
 def pump(pipe, logger: logging.Logger, on_line=None) -> None:
@@ -89,7 +109,7 @@ def windows_cmd_string(command: list[str]) -> str:
 
 
 def run_logged(command: list[str] | str, cwd: Path, log: Path, env: dict | None = None) -> int:
-    logger = logger_for(log)
+    logger = logger_for(log, STAMPED)
     try:
         if (
             os.name == "nt"
@@ -276,7 +296,9 @@ class Worker:
         self.metric_children: dict[int, psutil.Process] = {}
         self.metric_snapshot = {"memory": 0, "cpu": 0.0}
         self.metrics_at = 0.0
-        self.logger = logger_for(store.home / "logs" / (name + ".log"))
+        # Nginx and cloudflared write the time themselves.
+        layout = STAMPED if service else "%(message)s"
+        self.logger = logger_for(store.home / "logs" / (name + ".log"), layout)
 
     def tick(self) -> None:
         now = time.monotonic()
@@ -330,6 +352,7 @@ class Worker:
                 stderr=subprocess.STDOUT,
                 **detached_flags(),
             )
+            self.note("Started")
             self.record = identity(self.process.pid)
             self.record.update(
                 generation=self.generation,
@@ -354,6 +377,12 @@ class Worker:
             self.streak = max(self.streak, FAST_RETRIES)
             self.failed(now)
 
+    def note(self, text: str) -> None:
+        if self.service:
+            self.logger.warning(OURS + text)
+        elif text != "Started":
+            self.logger.warning(text)
+
     def failed(self, now: float) -> None:
         self.streak += 1
         self.restarts += 1
@@ -366,7 +395,7 @@ class Worker:
         self.retry_at = now + delay
         if self.observer:
             self.observer.reset()
-        self.logger.warning(
+        self.note(
             self.error
             + (f"; keeps failing, next try in {delay} seconds" if self.crashed else "; restarting")
         )
@@ -393,7 +422,7 @@ class Worker:
     def request_restart(self, reason: str) -> None:
         if not self.process or (self.terminating and self.terminating.is_alive()):
             return
-        self.logger.warning(reason)
+        self.note(reason)
         pid, created = self.process.pid, self.record.get("created")
 
         def terminate():

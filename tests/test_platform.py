@@ -1,6 +1,7 @@
 import plistlib
 import subprocess
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -70,3 +71,12 @@ def test_run_logged_formats_windows_cmd_command(monkeypatch, tmp_path):
         tmp_path / "test.log",
     )
     assert captured["command"] == 'cmd.exe /d /s /c ""python.exe" script.py"'
+
+
+def test_the_windows_installer_closes_the_app_before_it_deletes_anything():
+    hooks = (Path(__file__).parents[1] / "desktop/src-tauri/windows/hooks.nsh").read_text()
+    for name in ("NSIS_HOOK_PREINSTALL", "NSIS_HOOK_PREUNINSTALL"):
+        body = hooks.split(f"!macro {name}\n")[1].split("!macroend")[0]
+        assert body.split("\n")[0].strip() == "!insertmacro CLOSE_SPEII_APP"
+    install = hooks.split("!macro NSIS_HOOK_PREINSTALL\n")[1].split("!macroend")[0]
+    assert install.index("SPEII_WAIT_FREE") < install.index("RMDir")

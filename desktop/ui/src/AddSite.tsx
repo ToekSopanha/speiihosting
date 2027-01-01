@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, pickFolder, type Kind, type Project, type State, type Visibility } from "./api";
+import { DataFolder } from "./DataFolder";
+import { PairOptions, PairSummary } from "./PairReview";
 import { Notice, useAction } from "./parts";
 import { KINDS } from "./status";
 
@@ -13,26 +15,40 @@ export interface Draft {
   build: string;
   directory: string;
   env: string;
+  /** Host the website and the API that were found in this folder as one project. */
+  together: boolean;
+  apiRun: string;
+  keepPrefix: boolean;
   /** Sent to the core. Kept so a failed setup can be corrected and tried again. */
   sent: boolean;
 }
 
 export function draftFor(project: Project): Draft {
+  const { pair } = project;
   return {
     project,
-    name: project.name,
+    name: pair?.name ?? project.name,
     type: project.type,
     visibility: "quick",
-    subdomain: project.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
+    subdomain: (pair?.name ?? project.name).toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
     run: "",
     build: "",
     directory: "",
     env: "",
+    together: Boolean(pair),
+    apiRun: "",
+    keepPrefix: pair?.keep_prefix ?? false,
     sent: false,
   };
 }
 
-export function ChooseFolder({ first, onProject }: { first: boolean; onProject: (project: Project) => void }) {
+export function ChooseFolder(props: {
+  state: State;
+  refresh: () => Promise<void>;
+  first: boolean;
+  onProject: (project: Project) => void;
+}) {
+  const { first, onProject } = props;
   const [path, setPath] = useState("");
   const [typing, setTyping] = useState(!pickFolder);
   const { error, busy, run } = useAction();
@@ -59,7 +75,8 @@ export function ChooseFolder({ first, onProject }: { first: boolean; onProject: 
       </svg>
       <h1>{first ? "Put your first project online" : "Add a project"}</h1>
       <p className="lead">
-        Choose the folder that holds your website, app or bot. It runs on this computer and gets a free web address.
+        Choose the folder that holds your website, app or bot. It runs on this computer and gets a free web address. A
+        folder with a frontend and a backend inside works too.
       </p>
       {!typing ? (
         <>
@@ -104,6 +121,7 @@ export function ChooseFolder({ first, onProject }: { first: boolean; onProject: 
         </form>
       )}
       {error && <Notice tone="bad">{error}</Notice>}
+      {first && <DataFolder state={props.state} refresh={props.refresh} />}
     </section>
   );
 }
@@ -119,10 +137,12 @@ export function ReviewProject(props: {
   const { project } = draft;
   const { error, busy, run } = useAction();
   const set = (values: Partial<Draft>) => props.onChange({ ...draft, ...values });
-  const web = draft.type === "frontend" || draft.type === "dynamic";
-  const needsNode = project.needs.includes("node");
-  const taken = state.services.some((service) => service.name === draft.name);
+  const pair = draft.together ? project.pair : null;
+  const web = Boolean(pair) || draft.type === "frontend" || draft.type === "dynamic";
+  const needs = pair ? [...pair.website.needs, ...pair.api.needs] : project.needs;
+  const needsNode = needs.includes("node");
   const name = draft.name.trim();
+  const taken = state.services.some((service) => service.name === name || (pair && service.name === `${name}-api`));
   const valid = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(name);
 
   const submit = () =>
@@ -130,7 +150,9 @@ export function ReviewProject(props: {
       await api.host({
         path: project.path,
         name,
-        type: draft.type,
+        type: pair ? undefined : draft.type,
+        api: pair ? { run: draft.apiRun.trim() } : undefined,
+        keep_prefix: pair ? draft.keepPrefix : undefined,
         visibility: web ? draft.visibility : undefined,
         subdomain: draft.visibility === "domain" ? draft.subdomain : undefined,
         run: draft.run.trim(),
@@ -171,8 +193,8 @@ export function ReviewProject(props: {
           </button>
         </Notice>
       )}
-      {project.needs.includes("php") && <Notice tone="bad">This project needs PHP, which is not installed.</Notice>}
-      {project.message && !draft.run && <Notice tone="info">{project.message}</Notice>}
+      {needs.includes("php") && <Notice tone="bad">This project needs PHP, which is not installed.</Notice>}
+      {!pair && project.message && !draft.run && <Notice tone="info">{project.message}</Notice>}
 
       <label className="field">
         <span>Name</span>
@@ -181,23 +203,34 @@ export function ReviewProject(props: {
         {!valid && <small className="wrong">Use letters, numbers, - and _ without spaces.</small>}
       </label>
 
-      <fieldset>
-        <legend>What is it?</legend>
-        <div className="choices two">
-          {(Object.keys(KINDS) as Kind[]).map((kind) => (
-            <label key={kind} className="choice">
-              <input type="radio" name="kind" checked={draft.type === kind} onChange={() => set({ type: kind })} />
-              <b>
-                {KINDS[kind].name}
-                {project.type === kind && (
-                  <em>{project.framework && project.framework !== "custom" ? project.framework : "Looks right"}</em>
-                )}
-              </b>
-              <span>{KINDS[kind].hint}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {pair && (
+        <PairSummary
+          pair={pair}
+          busy={busy}
+          onPart={(path) => void run(async () => props.onChange(draftFor(await api.inspect(path))))}
+          onWhole={project.type ? () => set({ together: false }) : undefined}
+        />
+      )}
+
+      {!pair && (
+        <fieldset>
+          <legend>What is it?</legend>
+          <div className="choices two">
+            {(Object.keys(KINDS) as Kind[]).map((kind) => (
+              <label key={kind} className="choice">
+                <input type="radio" name="kind" checked={draft.type === kind} onChange={() => set({ type: kind })} />
+                <b>
+                  {KINDS[kind].name}
+                  {project.type === kind && (
+                    <em>{project.framework && project.framework !== "custom" ? project.framework : "Looks right"}</em>
+                  )}
+                </b>
+                <span>{KINDS[kind].hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       {web && (
         <fieldset>
@@ -235,7 +268,8 @@ export function ReviewProject(props: {
 
       <details>
         <summary>More options</summary>
-        {draft.type !== "frontend" && (
+        {pair && <PairOptions pair={pair} draft={draft} set={set} />}
+        {!pair && draft.type !== "frontend" && (
           <label className="field">
             <span>Start command</span>
             <input
@@ -247,15 +281,15 @@ export function ReviewProject(props: {
           </label>
         )}
         <label className="field">
-          <span>Build command</span>
+          <span>{pair ? "Build command of the website" : "Build command"}</span>
           <input
             value={draft.build}
             onChange={(event) => set({ build: event.target.value })}
-            placeholder={project.build ? "npm run build" : "None"}
+            placeholder={(pair?.website ?? project).build ? "npm run build" : "None"}
             spellCheck={false}
           />
         </label>
-        {draft.type === "frontend" && (
+        {(pair ? pair.website.type === "frontend" : draft.type === "frontend") && (
           <label className="field">
             <span>Folder with the finished pages</span>
             <input
@@ -267,7 +301,7 @@ export function ReviewProject(props: {
           </label>
         )}
         <label className="field">
-          <span>Secret settings (.env)</span>
+          <span>{pair ? "Secret settings of the API (.env)" : "Secret settings (.env)"}</span>
           <textarea
             rows={4}
             value={draft.env}
@@ -276,7 +310,7 @@ export function ReviewProject(props: {
             spellCheck={false}
           />
           <small>
-            {project.has_env
+            {(pair?.api ?? project).has_env
               ? "Your project's own .env file is used too. Values here win."
               : "One NAME=value per line. They stay on this computer."}
           </small>
@@ -293,7 +327,7 @@ export function ReviewProject(props: {
       )}
       {error && <Notice tone="bad">{error}</Notice>}
       <div className="row bar">
-        <button className="primary" disabled={busy || !draft.type || !valid || taken || needsNode}>
+        <button className="primary" disabled={busy || !(pair || draft.type) || !valid || taken || needsNode}>
           {web && draft.visibility !== "local" ? "Put online" : "Start"}
         </button>
         <button type="button" onClick={props.onCancel}>

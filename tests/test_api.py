@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -12,9 +13,12 @@ import pytest
 
 from speiihosting import api
 from speiihosting.api import readable
-from speiihosting.config import SpeiiError
+from speiihosting.config import Service, SpeiiError
 from speiihosting.detection import explain
 from speiihosting.manager import Manager
+from speiihosting.process import note
+
+NOBODY = {"Authorization": "Bearer wrong"}
 
 
 @pytest.fixture
@@ -104,6 +108,9 @@ def test_whole_life_of_a_bot(panel, store, tmp_path):
     repeated = panel.post("/api/services", json={"path": str(source)})
     assert "already used" in repeated.json()["error"]
     for action in ("deploy", "rollback", "stop", "start", "remove"):
+        if action == "deploy":
+            # Going back needs a version that differs from the one in use.
+            (source / "notes.txt").write_text("second version")
         result = finish(panel, panel.post(f"/api/services/helper/{action}", json={}).json())
         assert result["status"] == "done", (action, result)
     assert panel.get("/api/state").json()["services"] == []
@@ -232,3 +239,105 @@ def test_the_first_screen_is_shown_until_the_user_continues(panel, monkeypatch):
     assert panel.post("/api/welcome", json={}).status_code == 200
     assert told.wait(5)
     assert panel.get("/api/state").json()["welcome"] is False
+
+
+NODE_API = """
+const http = require('http'); const VERSION = 'v1';
+http.createServer((request, response) => response.end(VERSION + ' ' + request.url))
+  .listen(process.env.PORT || 3456, '127.0.0.1');
+"""
+
+
+def test_each_part_of_a_project_has_its_own_searchable_logs(panel, store, tmp_path, monkeypatch):
+    website = Service(name="shop", type="frontend", source=tmp_path, backend="shop-api")
+    backend = Service(name="shop-api", type="backend", source=tmp_path, port=3001, part_of="shop")
+    store.save_services({"shop": website, "shop-api": backend})
+    monkeypatch.setattr(Manager, "routing", lambda *a, **k: None)
+    note(store.home / "logs/shop-api.log", "ERROR: Database is missing")
+    note(store.home / "logs/shop.build.log", "Building the page failed")
+
+    def search(name, **query):
+        answer = panel.get(f"/api/services/{name}/logs/search", params=query)
+        return answer.status_code, answer.json()
+
+    def texts(name, **query):
+        return [entry["text"] for entry in search(name, **query)[1]["entries"]]
+
+    (message,) = texts("shop-api", last="3600")
+    assert "Database is missing" in message
+    (message,) = texts("shop", last="3600")
+    assert "Building the page failed" in message
+    assert texts("shop-api", q="-database") == texts("shop-api", to="1000") == []
+    assert texts("shop-api", levels="info") == []
+    assert texts("shop-api", levels="error,warning") == texts("shop-api")
+    assert search("shop-api", last="soon")[0] == 400
+    assert search("ghost")[0] == 404
+    assert panel.get("/api/services/shop/logs/search", headers=NOBODY).status_code == 401
+
+    assert search("shop-api")[1]["browser_errors"] is None
+    assert panel.post("/api/services/shop/browser-errors", json={"on": False}).json() == {}
+    assert store.services()["shop"].browser_errors is False
+    assert search("shop")[1]["browser_errors"] is False
+    assert panel.post("/api/services/ghost/browser-errors", json={"on": True}).status_code == 404
+
+
+@pytest.mark.skipif(not shutil.which("npm"), reason="requires Node.js")
+def test_a_frontend_and_backend_folder_is_one_project(panel, store, tmp_path, local_nginx):
+    source = tmp_path / "shop"
+    (source / "frontend").mkdir(parents=True)
+    (source / "frontend/index.html").write_text("page calling http://localhost:3456/users")
+    (source / "backend").mkdir()
+    (source / "backend/index.js").write_text(NODE_API)
+    (source / ".env").write_text("SHARED=yes")
+    found = panel.post("/api/inspect", json={"path": str(source)}).json()
+    assert found["pair"]["api"]["port"] == 3456
+    job = panel.post(
+        "/api/services", json={"path": str(source), "api": {}, "visibility": "local"}
+    ).json()
+    assert len(job["steps"]) == 4
+    busy = panel.post("/api/services/shop-api/logs", json={})
+    assert busy.status_code in {400, 404}
+    done = finish(panel, job)
+    assert done["status"] == "done", done
+    assert "http://localhost:3456" in done["warnings"][0]
+
+    def services():
+        return {s["name"]: s for s in panel.get("/api/state").json()["services"]}
+
+    def act(action, **body):
+        result = finish(panel, panel.post(f"/api/services/shop/{action}", json=body).json())
+        assert result["status"] == "done", result
+        return result
+
+    def ask(path):
+        return httpx.get(services()["shop"]["local_url"] + path, trust_env=False).text
+
+    assert services()["shop-api"]["part_of"] == "shop"
+    assert panel.get("/api/services/shop-api/env").json()["content"] == "SHARED=yes"
+    assert ask("/") == "page calling /api/users"
+    assert ask("/api/users") == "v1 /users"
+    assert "had changed" in act("deploy")["warnings"][-1]
+    (source / "backend/index.js").write_text(NODE_API.replace("v1", "v2"))
+    assert act("deploy")["warnings"] == []
+    assert ask("/api/users") == "v2 /users"
+    act("rollback")
+    assert ask("/api/users") == "v1 /users"
+    assert services()["shop"]["previous"]["newer"] is True
+    act("stop")
+    assert {s["desired_status"] for s in services().values()} == {"stopped"}
+    act("remove")
+    assert services() == {}
+
+
+def test_choosing_the_data_folder(panel, tmp_path, monkeypatch):
+    monkeypatch.delenv("SPEIIHOSTING_HOME")
+    for variable in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    (tmp_path / "disk").mkdir()
+    assert panel.get("/api/state").json()["data_folder_open"] is True
+    body = {"path": str(tmp_path / "disk")}
+    target = str((tmp_path / "disk/SpeiiHosting").resolve())
+    assert panel.post("/api/data-folder", json=body).json() == {"folder": target}
+    assert not (tmp_path / "disk/SpeiiHosting").exists()
+    assert panel.post("/api/data-folder", json={**body, "confirm": True}).status_code == 200
+    assert panel.get("/api/state").json()["data_folder"] == target

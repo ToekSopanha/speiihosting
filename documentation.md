@@ -72,7 +72,7 @@ The repository has a universal uv.lock and a hashed requirements-dev.lock export
 
 ## State, migrations and credentials
 
-`SPEIIHOSTING_HOME` defaults to ~/.speiihosting (also %USERPROFILE% on Windows).
+`SPEIIHOSTING_HOME` defaults to ~/.speiihosting (also %USERPROFILE% on Windows). When the user chose another data folder in the app, `~/.speiihosting/location.json` names it (`location.py`) and every entry point follows it; the variable still wins. It can change only while no project is registered, because virtual environments and generated files hold full paths. A missing chosen folder is an error, never an empty start.
 
 ```text
 config.json                      version 2 public settings; no hosting tokens
@@ -188,6 +188,22 @@ Use logs name -n 500, logs name -f, logs name --build, logs nginx -f and logs sp
 Live readers track byte positions and the opened file's identity, retry missing paths during rotation, and compare previously consumed bytes to detect clear-and-regrow changes. Incremental UTF-8 and newline decoding preserve characters and CRLF split between polls. Readers close files between polls so they do not keep Windows logs open across rotation. `-f` displays a status message on stderr and streams application output on stdout; without `-f`, logs is a snapshot. Runtime logs only show application stdout/stderr; `logs nginx -f` shows HTTP access/error logs for public traffic.
 
 Configuration commands support domain, nginx_port, autostart, sleep_prevent, max_upload_mb, metrics_interval, release_budget_mb and credential_store. max_upload_mb (default 100) limits request bodies; Cloudflare applies its own limit of 100 MB on free plans. Sleep prevention is off by default. Linux writes a dedicated logind drop-in effective after reload/reboot; Windows saves/restores the AC lid policy; macOS runs caffeinate, with hardware-specific closed-lid limits. No laptop hardware/thermal or network availability guarantee is implied.
+
+## A website and its API as one project
+
+`pairs.py` recognizes a folder with exactly one website and one API, by what the subfolders contain and then by their names. The API is an ordinary backend service `<name>-api` whose `part_of` names its website; the website links to it as with `link`. The app hides the API service and sends start, stop, update, rollback and remove to both (`Manager.*_pair`). Updates build both releases before either is swapped in, and both get the same `released_at`, so a rollback never mixes versions. CLI commands still act on one service at a time.
+
+`/api` is kept in front of the API's routes when its code has routes that start with it, and stripped otherwise. In the published copy of the website only, `http://localhost:<port>` is replaced by the API's public path.
+
+`released_at` and `revision` (a digest of the project folder, its commands and its secret settings) identify a version. Updating with an unchanged revision still rebuilds, but keeps the older previous release.
+
+## Logs
+
+`process.py` writes each line of a service or a build with an ISO 8601 time and offset. Lines that the supervisor adds start with `SpeiiHosting: `. Nginx writes one access log per site (`speii` format: combined plus the request time) and one log of browser errors. All of them rotate at 5 MB with one older file.
+
+`log_search.py` reads those files for the Logs page. Each file is parsed once, then only its new lines (`LogReader`), and up to 30,000 entries per file stay in memory for two minutes after the last request. Lines of one message, such as a traceback, become one entry. The level comes from what common tools print, from JSON logs, or from an HTTP status. `GET /api/services/<name>/logs/search` takes `last` or `from`/`to` (seconds), `q`, `levels`, `source` and `limit`, and returns entries, counts per level, bars for the chart and the distinct errors. A 5xx request and the error that the API printed within two seconds of it are shown as one problem. This is a small reader for one computer, not Loki: there is no query language and no extra service.
+
+Errors in browsers: Nginx adds `/.well-known/speiihosting/errors.js` after `<head>` with `sub_filter` while it serves a `frontend` site's HTML. The script sends message, stack and page path to `/.well-known/speiihosting/error` on the same site, at most 20 per page view, and Nginx logs them without any other server. `limit_req` allows 30 a minute per visitor address. `browser_errors` on the service turns it off. Pages without a plain `<head>` tag, and sites of type `dynamic`, are served unchanged.
 
 ## Free addresses and the control panel
 

@@ -3,9 +3,11 @@ from __future__ import annotations
 import re
 import shutil
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import blocks, cloudflare, saved
+from . import blocks, cloudflare, pairs, saved
 from .config import HealthCheck, Resources, Service, SpeiiError, upgrade_service, valid_domain
 from .isolation import adapter
 from .nginx import Nginx
@@ -15,6 +17,7 @@ from .projects import (
     Release,
     copy_source,
     executable,
+    fingerprint,
     has_build,
     prepare,
     project_name,
@@ -32,6 +35,18 @@ LOCAL_PORTS = 41000
 SAVED = ("data", "kept")
 
 
+@dataclass
+class Change:
+    """A prepared release of one project that visitors do not see yet."""
+
+    original: Service
+    service: Service
+    release: Release
+    keep: bool  # Bring what the app saved along.
+    same: bool  # The project folder has not changed since the release in use.
+    rollback: bool
+
+
 class Manager:
     def __init__(self, store: Store, progress=None):
         self.store = store
@@ -39,6 +54,10 @@ class Manager:
         self.progress = progress or (lambda step: None)
         # What the user should know about a finished step.
         self.notes: list[str] = []
+        # The localhost addresses that a website now reaches through its own address.
+        self.connected: list[str] = []
+        # All parts of one project get the same time, and can go back together.
+        self.now = datetime.now(timezone.utc)
 
     @contextmanager
     def lock(self):
@@ -59,6 +78,9 @@ class Manager:
             )
         return f"{subdomain}.{root}"
 
+    def revision(self, service: Service) -> str:
+        return fingerprint(service, self.store.env_file(service.name))
+
     def stage(
         self,
         service: Service,
@@ -71,6 +93,10 @@ class Manager:
         if release.candidate.exists():
             shutil.rmtree(release.candidate)
         log = self.store.home / "logs" / (service.name + ".build.log")
+        # The other part of the same project can be a folder inside this one.
+        other = next(
+            (s.source for s in self.store.services().values() if s.part_of == service.name), None
+        )
         if service.type == "frontend":
             relative = (
                 Path(service.static_dir).relative_to(service.source) if service.static_dir else None
@@ -80,7 +106,7 @@ class Manager:
                 if workspace.exists():
                     shutil.rmtree(workspace)
                 try:
-                    copy_source(service.source, workspace)
+                    copy_source(service.source, workspace, without=other)
                     prepare(service, workspace, release.site, log, install)
                     command = (
                         shell_command(service.build_command)
@@ -98,9 +124,9 @@ class Manager:
             else:
                 output = static_directory(service.source, relative)
                 service.static_dir = str(output)
-                copy_source(output, release.candidate, public=True)
+                copy_source(output, release.candidate, public=True, without=other)
         else:
-            copy_source(service.source, release.candidate)
+            copy_source(service.source, release.candidate, without=other)
             if service.isolation == "podman":
                 service.command = (
                     shell_command(service.custom_command) if service.custom_command else ["{image}"]
@@ -109,6 +135,8 @@ class Manager:
             else:
                 prepare(service, release.candidate, release.site, log, install)
             saved.record(release.candidate, fresh)
+        if other and service.backend:
+            self.connected = sorted(pairs.connect(release.candidate, service))
         check_budget(self.store, release.site)
 
     def routing(
@@ -212,6 +240,9 @@ class Manager:
         strict_dependencies: bool = False,
         reuse_data: bool = False,
         share: str | None = None,
+        prefix: str = "/api",
+        strip_prefix: bool = True,
+        part_of: str | None = None,
     ) -> Service:
         source = source.expanduser().resolve()
         if not source.is_dir():
@@ -243,6 +274,10 @@ class Manager:
                     streaming=streaming,
                     strict_dependencies=strict_dependencies,
                     quick_tunnel=share == "quick",
+                    api_prefix=prefix,
+                    api_strip_prefix=strip_prefix,
+                    part_of=part_of,
+                    released_at=self.now,
                 )
                 if not existing and kind != "frontend":
                     adapter(service).validate(service)
@@ -302,6 +337,7 @@ class Manager:
             try:
                 self.progress("prepare")
                 if not existing:
+                    service.revision = self.revision(service)
                     self.stage(service, release, build_front=build_front, install=install)
                     self.restore(service, release)
                 self.progress("start")
@@ -460,6 +496,23 @@ class Manager:
         reset_data: bool = False,
     ) -> Service:
         """Replace the code. What the app saved next to it stays, unless reset_data."""
+        with self.staged(identifier, install, rollback, reset_data) as change:
+            self.progress("start")
+            return self.publish(change)
+
+    @contextmanager
+    def staged(
+        self,
+        identifier: str | None,
+        install: bool = True,
+        rollback: bool = False,
+        reset_data: bool = False,
+        same: bool | None = None,
+    ):
+        """Build a new release next to the one in use. publish() puts it in place.
+
+        same: whether the project folder is unchanged, when the caller knows better.
+        """
         with self.store.service_lock(self.store.resolve(identifier).name):
             with self.lock():
                 original = self.store.resolve(identifier)
@@ -483,6 +536,12 @@ class Manager:
             self.progress("prepare")
             try:
                 keep = service.type != "frontend" and not reset_data
+                if not rollback:
+                    service.revision = self.revision(service)
+                    if same is None:
+                        same = service.revision == original.revision
+                    if not same or reset_data:
+                        service.released_at = self.now
                 if rollback:
                     # Going back from a release that started over brings the old data back.
                     keep = keep and not saved.is_fresh(release.live)
@@ -496,16 +555,106 @@ class Manager:
                     shutil.rmtree(release.candidate)
                 self.cleanup_environments(original)
                 raise
+            same = bool(same) and not rollback and not reset_data
+            try:
+                yield Change(original, service, release, keep, same, rollback)
+            finally:
+                # Another part of the project failed, so this one was not published.
+                if release.candidate.exists():
+                    shutil.rmtree(release.candidate)
+                    self.cleanup_environments(original)
+
+    def publish(self, change: Change) -> Service:
+        service = change.service
+        with self.lock():
+            unused = self.promote(service, change.release, change.keep, change.same)
+        if unused and not change.rollback:
+            self.notes.append(
+                f"{service.name} kept what it had saved in {saved.sentence(unused)}. "
+                "The one in your project folder was not used. "
+                "Run speiihos deploy --reset-data to use it."
+            )
+        return service
+
+    # ---- a website and its API as one project -------------------------------
+    def host_pair(self, website: dict, api: dict, step=None) -> Service:
+        """Host the API first, then the website that visitors reach it through."""
+        step = step or (lambda part, phase: None)
+        name = website["name"]
+        back = pairs.api_name(name)
+        kept = self.store.site(back)
+        had_data = any(
+            (kept / folder).is_dir() and any((kept / folder).iterdir()) for folder in SAVED
+        )
+        self.progress = lambda phase: step("api", phase)
+        self.host("backend", **api, name=back, part_of=name, auto_port=True, reuse_data=True)
+        self.progress = lambda phase: step("website", phase)
+        try:
+            service = self.host(**website, backend=back, reuse_data=True)
+        except BaseException:
+            # Nobody can reach an API without its website. Do not leave half a project.
+            self.remove(back, purge_data=not had_data)
+            raise
+        for address in self.connected:
+            self.notes.append(
+                f"Your website called its API at {address}. Online it uses {service.api_prefix} "
+                "instead. Your own files did not change."
+            )
+        return service
+
+    def deploy_pair(self, name: str, rollback: bool = False, reset_data: bool = False) -> Service:
+        """Change both parts, or neither. Builds finish before anything is replaced."""
+        services = self.store.services()
+        website, api = services[name], pairs.api_of(services, name)
+        if rollback:
+            taken = self.version_before(website)
+            if taken is None or self.version_before(api) != taken:
+                # The API had no change in that version.
+                return self.deploy(name, rollback=True)
+        same = not rollback and all(
+            part.source.is_dir()
+            and self.revision(self.release_configuration(part)) == part.revision
+            for part in (website, api)
+        )
+        with (
+            self.staged(api.name, rollback=rollback, reset_data=reset_data, same=same) as back,
+            self.staged(name, rollback=rollback, same=same) as front,
+        ):
             self.progress("start")
-            with self.lock():
-                unused = self.promote(service, release, keep)
-            if unused and not rollback:
-                self.notes.append(
-                    f"{service.name} kept what it had saved in {saved.sentence(unused)}. "
-                    "The one in your project folder was not used. "
-                    "Run speiihos deploy --reset-data to use it."
-                )
-            return service
+            # An API that starts over with its data makes a new version of both.
+            front.service.released_at = back.service.released_at
+            front.same = back.same
+            self.publish(back)
+            try:
+                return self.publish(front)
+            except Exception:
+                if not back.same:
+                    self.restore_previous(back)
+                raise
+
+    def lifecycle_pair(self, name: str, action: str) -> None:
+        api = pairs.api_of(self.store.services(), name)
+        for part in (name, api.name) if action == "stop" else (api.name, name):
+            self.lifecycle(part, action)
+
+    def remove_pair(self, name: str, purge_data: bool = False) -> None:
+        api = pairs.api_of(self.store.services(), name)
+        self.remove(name, purge_data)
+        self.remove(api.name, purge_data)
+
+    def version_before(self, service: Service) -> str | None:
+        site = self.store.site(service.name)
+        if not (site / "previous").is_dir():
+            return None
+        return (read_json(site / "previous.json", None) or {}).get("released_at")
+
+    def restore_previous(self, change: Change) -> None:
+        """Undo publish(). The caller still holds the lock of this project."""
+        service = self.store.resolve(change.service.name)
+        keep = change.keep and not saved.is_fresh(change.release.live)
+        self.stage_previous(service, change.release, keep)
+        with self.lock():
+            self.promote(service, change.release, keep)
 
     def stage_previous(self, service: Service, release: Release, keep: bool) -> None:
         if not release.previous.exists():
@@ -526,8 +675,12 @@ class Manager:
                 "build_command",
                 "framework",
                 "environment_dir",
+                "released_at",
+                "revision",
             ):
                 setattr(service, field, getattr(previous, field))
+        else:
+            service.released_at = service.revision = None
         if release.candidate.exists():
             shutil.rmtree(release.candidate)
         shutil.copytree(release.previous, release.candidate, symlinks=True)
@@ -535,9 +688,13 @@ class Manager:
             saved.prepare_rollback(release.candidate)
         check_budget(self.store, release.site)
 
-    def promote(self, service: Service, release: Release, keep: bool) -> list[str]:
+    def promote(
+        self, service: Service, release: Release, keep: bool, same: bool = False
+    ) -> list[str]:
         """Swap in a prepared release. The caller holds the registry lock.
 
+        same: it is the version in use, built again. Going back then still leads to
+        the version before it, and not to a copy of this one.
         Returns the changed project files that saved ones replaced.
         """
         old = self.store.services()
@@ -558,6 +715,7 @@ class Manager:
             "zone_id",
             "dns_record_id",
             "dns_owned",
+            "part_of",
         ):
             setattr(service, field, getattr(original, field))
         services = {k: v.model_copy(deep=True) for k, v in old.items()}
@@ -588,8 +746,14 @@ class Manager:
             raise
         # Promotion is committed. A backup cleanup failure must never undo a
         # healthy release after its old dependencies have already been trimmed.
-        write_json(release.site / "previous.json", original.model_dump(mode="json"))
+        if not same:
+            write_json(release.site / "previous.json", original.model_dump(mode="json"))
         transaction.phase(Phase.COMMITTED)
+        if same:
+            try:
+                release.keep_older()
+            except OSError:
+                pass  # recover() or finish() tidies up. The new release works.
         transaction.finish()
         self.cleanup_environments(service)
         return unused
@@ -650,6 +814,15 @@ class Manager:
                 raise
             return service
 
+    def set_browser_errors(self, identifier: str, wanted: bool) -> None:
+        with self.lock():
+            old = self.store.services()
+            name = self.store.resolve(identifier).name
+            services = {key: value.model_copy(deep=True) for key, value in old.items()}
+            services[name].browser_errors = wanted
+            self.routing(services, old, remote=False)
+            self.store.save_services(services)
+
     def link(self, frontend: str, backend: str, prefix: str, *, strip_prefix: bool = True) -> None:
         with self.lock():
             services = self.store.services()
@@ -693,7 +866,7 @@ class Manager:
                     if service.type != "frontend":
                         saved.put_aside(site / "live", site / "kept")
                     self.discard(Release(site))
-            for kind in ("log", "build.log", "tunnel.log", "access.log"):
+            for kind in ("log", "build.log", "tunnel.log", "access.log", "browser.log"):
                 for path in (self.store.home / "logs").glob(f"{service.name}.{kind}*"):
                     path.unlink()
 

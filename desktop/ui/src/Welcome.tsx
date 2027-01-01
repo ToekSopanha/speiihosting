@@ -1,8 +1,9 @@
-import { api } from "./api";
+import { api, type State } from "./api";
+import { DataFolder } from "./DataFolder";
 import { Notice, Told, useAction } from "./parts";
 
 /** Shown once. Nothing is sent before the user presses Continue. */
-export function Welcome({ refresh }: { refresh: () => Promise<void> }) {
+export function Welcome({ state, refresh }: { state: State; refresh: () => Promise<void> }) {
   const { error, busy, run } = useAction();
   return (
     <main className="welcome">
@@ -23,6 +24,7 @@ export function Welcome({ refresh }: { refresh: () => Promise<void> }) {
             Continue
           </button>
         </div>
+        <DataFolder state={state} refresh={refresh} />
         <Told />
       </article>
     </main>

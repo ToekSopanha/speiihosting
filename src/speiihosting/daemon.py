@@ -90,7 +90,8 @@ def run(store: Store) -> None:
         quarantined: set[str] = set()
         quarantined_routing = None
         quarantine_public_block = False
-        unrouted: set[str] = set()
+        # None until the web server's settings were written by this version.
+        unrouted: set[str] | None = None
         stopping = False
         awake = False
 
@@ -164,10 +165,19 @@ def run(store: Store) -> None:
                     if domains != unrouted:
                         try:
                             with file_lock(store.home / "state.lock", timeout=0):
-                                Nginx(store).apply(services)
+                                if any(s.proxied for s in services.values()):
+                                    Nginx(store).apply(services)
                             unrouted = domains
-                        except (SpeiiError, OSError, ValueError, subprocess.SubprocessError):
-                            pass  # another command is busy; try again in the next round
+                        except (
+                            SpeiiError,
+                            OSError,
+                            ValueError,
+                            subprocess.SubprocessError,
+                        ) as error:
+                            # When another command is busy, try again in the next round.
+                            if unrouted is None and "Another Speii process holds" not in str(error):
+                                logger.error("Kept the old web server settings: %s", error)
+                                unrouted = set()
                     wanted: dict[str, tuple] = {}
                     running = [s for s in services.values() if s.status == "running"]
                     public = any(s.full_domain for s in running)
@@ -381,6 +391,7 @@ def run(store: Store) -> None:
                         logs / "nginx_access.log",
                         logs / "nginx_error.log",
                         *logs.glob("*.access.log"),
+                        *logs.glob("*.browser.log"),
                     ]:
                         if path.exists() and path.stat().st_size >= LOG_BYTES:
                             if os.name == "nt":

@@ -93,10 +93,12 @@ def recover(store: Store) -> list[str]:
                 raise SpeiiError(
                     f"Committed release is missing in {site}; refusing destructive recovery."
                 )
-            if obsolete.exists():
-                shutil.rmtree(obsolete)
-            if candidate.exists():
-                shutil.rmtree(candidate)
+            if obsolete.exists() and not previous.exists():
+                # Release.keep_older was interrupted between its two renames.
+                obsolete.rename(previous)
+            for leftover in (obsolete, candidate):
+                if leftover.exists():
+                    shutil.rmtree(leftover)
             path.unlink()
             recovered.append(service.name)
             continue

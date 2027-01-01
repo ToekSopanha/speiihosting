@@ -108,6 +108,7 @@ def add_servers(debian: str, cache: Path) -> None:
             "sh",
             "configure",
             "--with-http_realip_module",
+            "--with-http_sub_module",
             "--without-http_auth_basic_module",
             "--with-cc-opt=-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE",
             f"--with-ld-opt=-L{static} -pie -Wl,-z,relro,-z,now",

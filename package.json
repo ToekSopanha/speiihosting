@@ -1,6 +1,6 @@
 {
   "name": "speiihosting",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Cross-platform self-hosting CLI powered by the SpeiiHosting Python core",
   "license": "MIT",
   "repository": {"type": "git", "url": "git+https://github.com/ToekSopanha/speiihosting.git"},

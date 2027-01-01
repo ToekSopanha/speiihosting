@@ -28,11 +28,34 @@ const JOBS: Record<string, string> = {
   unlink: "Disconnecting",
 };
 
+/** The API that is shown, updated and removed together with this website. */
+export function apiOf(service: Service, state: State): Service | undefined {
+  const backend = service.routes.find((route) => route.backend)?.backend;
+  return state.services.find((other) => other.name === backend && other.part_of === service.name);
+}
+
+/** Everything the list shows: an API that belongs to a website is not a project of its own. */
+export function projectsOf(state: State): Service[] {
+  const parts = new Set(state.services.map((service) => apiOf(service, state)?.name));
+  return state.services.filter((service) => !parts.has(service.name));
+}
+
 export function activeJob(state: State, name: string): Job | undefined {
-  return state.jobs.find((job) => job.name === name && job.status === "running");
+  return state.jobs.find((job) => (job.name === name || job.api === name) && job.status === "running");
 }
 
 export function statusOf(service: Service, state: State): Status {
+  const own = statusAlone(service, state);
+  const api = apiOf(service, state);
+  if (!api || own.tone !== "good") return own;
+  const other = statusAlone(api, state);
+  if (other.tone === "bad") {
+    return { tone: "bad", short: "API problem", long: `The website is online, but its API is not working. ${other.long}` };
+  }
+  return other.tone === "good" ? own : { ...other, long: `The website is ready. Its API: ${other.long}` };
+}
+
+function statusAlone(service: Service, state: State): Status {
   const job = activeJob(state, service.name);
   if (job) {
     return { tone: "busy", short: JOBS[job.action] ?? "Working", long: `${job.step ?? "Working"}…` };
@@ -59,6 +82,9 @@ export function statusOf(service: Service, state: State): Status {
   }
   if (service.status !== "running") {
     return { tone: "busy", short: "Starting", long: "It will be ready in a moment." };
+  }
+  if (service.health.status === "unhealthy" && (service.health.failures ?? 3) < 3) {
+    return { tone: "busy", short: "Starting", long: "Waiting for it to answer…" };
   }
   if (service.health.status === "unhealthy") {
     return { tone: "bad", short: "Not answering", long: "It is running but does not answer requests. The logs may show why." };

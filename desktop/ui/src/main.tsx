@@ -5,7 +5,7 @@ import { api, type State } from "./api";
 import { Dot, Notice, useAction } from "./parts";
 import { Settings } from "./Settings";
 import { JobView, SiteView } from "./SiteView";
-import { statusOf } from "./status";
+import { projectsOf, statusOf } from "./status";
 import { Welcome } from "./Welcome";
 import "./styles.css";
 
@@ -45,7 +45,8 @@ function App() {
 
   if (!state) return <main className="loading">{problem ? <Notice tone="bad">{problem}</Notice> : "Loading…"}</main>;
 
-  if (state.welcome) return <Welcome refresh={refresh} />;
+  if (state.welcome) return <Welcome state={state} refresh={refresh} />;
+  const projects = projectsOf(state);
 
   // New projects are listed while they are still being set up, or when that failed.
   const setups = state.jobs.filter(
@@ -56,7 +57,7 @@ function App() {
       !state.services.some((service) => service.name === job.name) &&
       !state.jobs.some((other) => other.name === job.name && other.started > job.started),
   );
-  const names = [...state.services.map((service) => service.name), ...setups.map((job) => job.name)];
+  const names = [...projects.map((service) => service.name), ...setups.map((job) => job.name)];
   // After a removal, show another project instead of an empty page.
   const lost = view?.page === "project" && !names.includes(view.name);
   const settling = lost && !known.current.includes(view.name);
@@ -65,7 +66,7 @@ function App() {
 
   const working = state.jobs.some((job) => job.status === "running");
   const selected = shown.page === "project" ? shown.name : null;
-  const service = state.services.find((item) => item.name === selected);
+  const service = projects.find((item) => item.name === selected);
   const setup = setups.find((job) => job.name === selected);
   const lastJob = state.jobs.filter((job) => job.name === selected && job.action !== "host").at(-1);
   const hostJob = state.jobs.filter((job) => job.name === selected && job.action === "host").at(-1);
@@ -78,7 +79,7 @@ function App() {
           <b>SpeiiHosting</b>
         </div>
         <nav aria-label="Projects">
-          {state.services.map((item) => {
+          {projects.map((item) => {
             const status = statusOf(item, state);
             return (
               <button
@@ -163,7 +164,7 @@ function App() {
               }}
             />
           ) : (
-            <ChooseFolder first={!names.length} onProject={(project) => setDraft(draftFor(project))} />
+            <ChooseFolder state={state} refresh={refresh} first={!names.length} onProject={(project) => setDraft(draftFor(project))} />
           ))}
         {service && (
           <SiteView key={service.name} service={service} state={state} lastJob={lastJob ?? hostJob} />

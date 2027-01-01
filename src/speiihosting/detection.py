@@ -6,9 +6,17 @@ import re
 import shutil
 from pathlib import Path
 
+from . import pairs
 from .config import Service, SpeiiError
 from .packages import read_text
-from .projects import detect, has_build, manifest, project_name, static_candidates
+from .projects import (
+    detect,
+    has_build,
+    manifest,
+    project_name,
+    python_app,
+    static_candidates,
+)
 
 NODE_BOTS = {"discord.js", "telegraf", "node-telegram-bot-api", "grammy", "whatsapp-web.js"}
 NODE_SERVERS = {"next", "nuxt", "express", "fastify", "koa", "hono", "@nestjs/core", "socket.io"}
@@ -16,6 +24,17 @@ PYTHON_BOTS = re.compile(
     r"^\s*(python-telegram-bot|aiogram|discord(\.py)?|py-cord|pytelegrambotapi|telethon|pyrogram)\b",
     re.IGNORECASE | re.MULTILINE,
 )
+# The first one that a website's package.json names.
+WEBSITES = {
+    "@angular/core": "Angular",
+    "next": "Next.js",
+    "nuxt": "Nuxt",
+    "astro": "Astro",
+    "svelte": "Svelte",
+    "vue": "Vue",
+    "react": "React",
+    "vite": "Vite",
+}
 
 
 def suggest_type(source: Path) -> str | None:
@@ -37,6 +56,8 @@ def suggest_type(source: Path) -> str | None:
         requirements.is_file() and PYTHON_BOTS.search(read_text(requirements))
     ):
         return "bot"
+    if python_app(source):
+        return "dynamic"
     for name in ("main.py", "app.py"):
         if (source / name).is_file():
             code = read_text(source / name)
@@ -49,6 +70,16 @@ def suggest_type(source: Path) -> str | None:
 
 
 def explain(source: Path) -> dict:
+    """What the folder is. `pair` is set when it holds a website and its API."""
+    details = explain_one(source)
+    try:
+        details["pair"] = pairs.describe(Path(details["path"]), explain_one)
+    except (SpeiiError, OSError):
+        details["pair"] = None
+    return details
+
+
+def explain_one(source: Path) -> dict:
     source = source.expanduser()
     if not source.is_dir():
         raise SpeiiError("That folder does not exist. Choose the folder that holds your project.")
@@ -63,6 +94,9 @@ def explain(source: Path) -> dict:
         needs.append("php")
     framework = None
     runnable = kind == "frontend"
+    if kind == "frontend":
+        used = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
+        framework = next((name for key, name in WEBSITES.items() if key in used), None)
     message = None
     if kind and kind != "frontend" and not needs:
         probe = Service(name="probe", type=kind, source=source, port=8000)
@@ -87,7 +121,8 @@ def explain(source: Path) -> dict:
         "message": message,
         "needs": needs,
         "build": has_build(source),
-        "port": 3000 if node else 8000,
+        "port": (pairs.api_port(source) if node and kind == "dynamic" else None)
+        or (3000 if node else 8000),
         "env_example": (source / ".env.example").is_file(),
         "has_env": (source / ".env").is_file(),
     }

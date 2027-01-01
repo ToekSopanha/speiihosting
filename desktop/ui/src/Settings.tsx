@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type State } from "./api";
-import { Copy, Notice, Told, useAction } from "./parts";
+import { DataFolder } from "./DataFolder";
+import { Notice, Told, useAction } from "./parts";
 
 function Toggle(props: { title: string; hint: string; value: boolean; onChange: (value: boolean) => Promise<unknown> }) {
   const { error, busy, run } = useAction();
@@ -119,67 +120,68 @@ export function Settings({ state, refresh }: { state: State; refresh: () => Prom
     await refresh();
   };
   return (
-    <article className="page">
+    <article className="page wide">
       <header>
         <h1>Settings</h1>
       </header>
-      <section>
-        <Toggle
-          title="Start with this computer"
-          hint="Your projects come back after you sign in."
-          value={state.settings.autostart}
-          onChange={(autostart) => save({ autostart })}
-        />
-        <Toggle
-          title="Keep this computer awake"
-          hint="Your projects go offline while the computer sleeps."
-          value={state.settings.sleep_prevent}
-          onChange={(sleep_prevent) => save({ sleep_prevent })}
-        />
-        <form
-          className="setting row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(() => save({ max_upload_mb: Number(limit) }));
-          }}
-        >
-          <label htmlFor="limit">
-            <b>Largest upload</b>
-            <small>Cloudflare's free plan stops at 100 MB.</small>
-          </label>
-          <span className="joined">
-            <input id="limit" className="short" type="number" min={1} max={102400} value={limit} onChange={(event) => setLimit(event.target.value)} />
-            <i>MB</i>
-          </span>
-          <button disabled={busy || Number(limit) === state.settings.max_upload_mb}>Save</button>
-        </form>
-        {error && <Notice tone="bad">{error}</Notice>}
-      </section>
-      <Domain state={state} refresh={refresh} />
-      {state.settings.reporting && (
+      <div className="columns">
         <section>
-          <h2>Rules</h2>
-          <Told />
+          <Toggle
+            title="Start with this computer"
+            hint="Your projects come back after you sign in."
+            value={state.settings.autostart}
+            onChange={(autostart) => save({ autostart })}
+          />
+          <Toggle
+            title="Keep this computer awake"
+            hint="Your projects go offline while the computer sleeps."
+            value={state.settings.sleep_prevent}
+            onChange={(sleep_prevent) => save({ sleep_prevent })}
+          />
+          <form
+            className="setting row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(() => save({ max_upload_mb: Number(limit) }));
+            }}
+          >
+            <label htmlFor="limit">
+              <b>Largest upload</b>
+              <small>Cloudflare's free plan stops at 100 MB.</small>
+            </label>
+            <span className="joined">
+              <input id="limit" className="short" type="number" min={1} max={102400} value={limit} onChange={(event) => setLimit(event.target.value)} />
+              <i>MB</i>
+            </span>
+            <button disabled={busy || Number(limit) === state.settings.max_upload_mb}>Save</button>
+          </form>
+          {error && <Notice tone="bad">{error}</Notice>}
         </section>
-      )}
-      <section>
-        <h2>This computer</h2>
-        <dl>
-          <dt>Node.js</dt>
-          <dd>{state.tools.node ? "Installed" : "Not installed. Needed for React, Next.js and other JavaScript projects."}</dd>
-          <dt>Web server</dt>
-          <dd>{state.tools.nginx ? "Ready" : "Missing. Reinstall SpeiiHosting."}</dd>
-          <dt>Cloudflare connector</dt>
-          <dd>{state.tools.cloudflared ? "Ready" : "Missing. Reinstall SpeiiHosting."}</dd>
-          <dt>Data folder</dt>
-          <dd>
-            <span className="path">{state.data_folder}</span>
-            <Copy text={state.data_folder} />
-          </dd>
-          <dt>Version</dt>
-          <dd>{state.version}</dd>
-        </dl>
-      </section>
+        <Domain state={state} refresh={refresh} />
+        {state.settings.reporting && (
+          <section>
+            <h2>Rules</h2>
+            <Told />
+          </section>
+        )}
+        <section>
+          <h2>This computer</h2>
+          <dl>
+            <dt>Node.js</dt>
+            <dd>{state.tools.node ? "Installed" : "Not installed. Needed for React, Next.js and other JavaScript projects."}</dd>
+            <dt>Web server</dt>
+            <dd>{state.tools.nginx ? "Ready" : "Missing. Reinstall SpeiiHosting."}</dd>
+            <dt>Cloudflare connector</dt>
+            <dd>{state.tools.cloudflared ? "Ready" : "Missing. Reinstall SpeiiHosting."}</dd>
+            <dt>Version</dt>
+            <dd>{state.version}</dd>
+          </dl>
+        </section>
+        <section>
+          <h2>Data folder</h2>
+          <DataFolder state={state} refresh={refresh} />
+        </section>
+      </div>
     </article>
   );
 }

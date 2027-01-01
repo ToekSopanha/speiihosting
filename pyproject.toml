@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "speiihosting"
-version = "0.4.0"
+version = "0.5.0"
 description = "Cross-platform self-hosting CLI with isolated deployments and Cloudflare Tunnels"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,7 @@ speiihosting = "speiihosting.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-speiihosting = ["binaries.json", "webui/*", "webui/assets/*"]
+speiihosting = ["binaries.json", "errors.js", "webui/*", "webui/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

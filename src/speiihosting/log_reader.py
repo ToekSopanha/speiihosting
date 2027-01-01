@@ -15,6 +15,7 @@ class LogReader:
         self.offset = 0
         self.identity: tuple[int, int] | None = None
         self.anchor = b""
+        self.resets = 0  # How often the file was replaced or cleared.
         self.decoder = io.IncrementalNewlineDecoder(
             codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True
         )
@@ -38,6 +39,7 @@ class LogReader:
                     # between polls. Detect changed bytes at the last position.
                     handle.seek(self.offset - len(self.anchor))
                     reset = handle.read(len(self.anchor)) != self.anchor
+                self.resets += reset
                 if reset or lines is not None:
                     self.offset = 0
                     self.anchor = b""

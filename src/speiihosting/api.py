@@ -29,12 +29,23 @@ import httpx
 import psutil
 from pydantic import ValidationError
 
-from . import __version__, blocks, cloudflare, preferences, reporting, startup
+from . import (
+    __version__,
+    blocks,
+    cloudflare,
+    location,
+    pairs,
+    preferences,
+    reporting,
+    startup,
+)
 from .config import SpeiiError
 from .detection import explain
 from .doctor import find_binary
 from .inspection import describe
+from .log_search import LEVELS, STAMPS, Search, sources_of
 from .manager import Manager
+from .nginx import collects_errors
 from .process import alive, ensure_daemon, stop_daemon
 from .storage import Store, atomic_write, read_json
 
@@ -44,6 +55,13 @@ STEPS = {
     "prepare": "Copying and preparing your project",
     "start": "Starting it and checking that it answers",
     "address": "Getting your web address",
+}
+# A website and its API in one project.
+PAIR_STEPS = {
+    ("api", "prepare"): "Copying and preparing the API",
+    ("api", "start"): "Starting the API and checking that it answers",
+    ("website", "prepare"): "Building the website",
+    ("website", "start"): "Starting the website and connecting its API",
 }
 
 
@@ -58,20 +76,29 @@ class Jobs:
         self.lock = threading.Lock()
         self.items: dict[str, dict] = {}
 
-    def start(self, action: str, name: str, work) -> dict:
+    def start(self, action: str, name: str, work, steps=None, api: str | None = None) -> dict:
         job = {
             "id": uuid.uuid4().hex,
             "action": action,
             "name": name,
             "status": "running",
             "step": None,
+            "steps": list(steps or (STEPS["prepare"], STEPS["start"])),
+            # The second part of this project, whose log can be read meanwhile.
+            "api": api,
             "started": time.time(),
             "finished": None,
             "error": None,
             "warnings": [],
         }
         with self.lock:
-            if any(j["name"] == name and j["status"] == "running" for j in self.items.values()):
+            busy = {
+                n
+                for j in self.items.values()
+                if j["status"] == "running"
+                for n in (j["name"], j["api"])
+            }
+            if {name, api} & (busy - {None}):
                 raise SpeiiError(f"{name} is busy. Wait for the current step to finish.")
             self.items[job["id"]] = job
             for old in [j for j in self.items.values() if j["status"] != "running"][:-20]:
@@ -146,6 +173,10 @@ WORDING = [
         "Cloudflare may still show the old version for a while.",
     ),
     (r"Deployment succeeded; ", "The update worked. "),
+    (
+        r"There is no previous release to roll back to\.",
+        "There is no older version. It appears here after you change your project and update it.",
+    ),
     (r"Run speiihos deploy --reset-data to use it\.", "To use it, choose Reset saved data."),
 ]
 
@@ -176,8 +207,13 @@ def readable(error: Exception) -> str:
 class App:
     def __init__(self):
         self.jobs = Jobs()
+        self.search = Search()
         self.autostart: tuple[float, bool] = (0.0, False)
-        self.paused = Store().home / "paused"
+        Store()  # Says at once when the data folder cannot be used.
+
+    @property
+    def paused(self) -> Path:
+        return Store().home / "paused"
 
     # ---- reading ----------------------------------------------------------
     def state(self) -> dict:
@@ -209,6 +245,8 @@ class App:
                 "node": bool(shutil.which("node") and shutil.which("npm")),
             },
             "data_folder": str(store.home),
+            "data_folder_open": location.can_change(store),
+            "data_folder_problem": location.problem(store.home),
         }
 
     def logs(self, name: str, kind: str) -> dict:
@@ -224,12 +262,49 @@ class App:
         except FileNotFoundError:
             return {"text": ""}
         # Drop a partial first line and terminal color codes.
-        text = text if size <= 100_000 else text.partition("\n")[2]
+        text = STAMPS.sub("", text if size <= 100_000 else text.partition("\n")[2])
         return {"text": re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)}
+
+    def search_logs(self, name: str, query: dict) -> dict:
+        """The logs of one part of a project, filtered the way the Logs page asks."""
+        store = Store()
+        services = store.services()
+        sources = sources_of(self.known(store, name), services)
+        levels = tuple(level for level in LEVELS if level in query.get("levels", ",".join(LEVELS)))
+
+        def number(key: str) -> float | None:
+            return float(query[key]) if query.get(key) else None
+
+        found = self.search.run(
+            store.home / "logs",
+            sources,
+            source=query.get("source", ""),
+            last=number("last"),
+            start=number("from"),
+            end=number("to"),
+            query=query.get("q", "")[:500],
+            levels=levels,
+            limit=max(0, min(int(query.get("limit", 300)), 5000)),
+        )
+        service = services.get(name)
+        # None where it does not apply, such as an API.
+        found["browser_errors"] = (
+            service.browser_errors and collects_errors(store)
+            if service and service.type == "frontend"
+            else None
+        )
+        return found
+
+    def browser_errors(self, name: str, body: dict) -> dict:
+        store = Store()
+        if name not in store.services():
+            raise Missing(f"{name} does not exist any more.")
+        Manager(store).set_browser_errors(name, body.get("on") is True)
+        return {}
 
     def known(self, store: Store, name: str) -> str:
         """A registered name, or one that is being built by a running job."""
-        if name in store.services() or any(j["name"] == name for j in self.jobs.all()):
+        if name in store.services() or any(name in {j["name"], j["api"]} for j in self.jobs.all()):
             store.env_file(name)  # Validates the name before it becomes a path.
             return name
         raise Missing(f"{name} does not exist any more.")
@@ -254,30 +329,17 @@ class App:
         store = Store()
         source = Path(str(body.get("path", "")))
         details = explain(source)
+        if isinstance(body.get("api"), dict):
+            return self.host_pair(store, body, details)
         kind = body.get("type") or details["type"]
         if kind not in {"frontend", "dynamic", "backend", "bot"}:
             raise SpeiiError("Choose what kind of project this is.")
-        name = str(body.get("name") or details["name"])
-        store.env_file(name)
-        if name in store.services():
-            raise SpeiiError(f"The name {name} is already used. Choose another name.")
-        visibility = body.get("visibility")
-        values: dict = {
-            "name": name,
-            "run": body.get("run") or None,
-            "build": body.get("build") or None,
-            "directory": Path(body["directory"]) if body.get("directory") else None,
-            "reuse_data": True,
-        }
+        name = self.free_name(store, body.get("name") or details["name"])
+        values: dict = {**self.commands(body), "name": name, "reuse_data": True}
         if kind in {"dynamic", "backend"}:
             values |= {"port": int(body.get("port") or details["port"]), "auto_port": True}
         if kind in {"frontend", "dynamic"}:
-            if visibility not in {"quick", "local", "domain"}:
-                raise SpeiiError("Choose who can open this site.")
-            if visibility == "domain":
-                values["subdomain"] = str(body.get("subdomain") or name.lower())
-            else:
-                values["share"] = visibility
+            values |= self.audience(body, name)
         if body.get("env"):
             atomic_write(store.env_file(name), str(body["env"]))
 
@@ -288,23 +350,95 @@ class App:
 
         return self.jobs.start("host", name, work)
 
+    def free_name(self, store: Store, name: object) -> str:
+        store.env_file(str(name))  # Validates it.
+        if name in store.services():
+            raise SpeiiError(f"The name {name} is already used. Choose another name.")
+        return str(name)
+
+    def commands(self, body: dict) -> dict:
+        return {
+            "run": body.get("run") or None,
+            "build": body.get("build") or None,
+            "directory": Path(body["directory"]) if body.get("directory") else None,
+        }
+
+    def audience(self, body: dict, name: str) -> dict:
+        visibility = body.get("visibility")
+        if visibility not in {"quick", "local", "domain"}:
+            raise SpeiiError("Choose who can open this site.")
+        if visibility == "domain":
+            return {"subdomain": str(body.get("subdomain") or name.lower())}
+        return {"share": visibility}
+
+    def host_pair(self, store: Store, body: dict, details: dict) -> dict:
+        """Host the website and the API that were found in one folder."""
+        pair = details["pair"]
+        if not pair:
+            raise SpeiiError("This folder no longer holds a website and an API. Choose it again.")
+        name = self.free_name(store, body.get("name") or pair["name"])
+        back = self.free_name(store, pairs.api_name(name))
+        keep = bool(body.get("keep_prefix", pair["keep_prefix"]))
+        website = {
+            **self.commands(body),
+            **self.audience(body, name),
+            "name": name,
+            "kind": pair["website"]["type"],
+            "source": Path(pair["website"]["path"]),
+            "prefix": str(body.get("prefix") or pair["prefix"]),
+            "strip_prefix": not keep,
+        }
+        if website["kind"] == "dynamic":
+            website |= {"port": pair["website"]["port"], "auto_port": True}
+        api = {
+            "source": Path(pair["api"]["path"]),
+            "run": body["api"].get("run") or None,
+            "port": int(pair["api"]["port"]),
+        }
+        secrets = str(body.get("env") or "")
+        shared = Path(details["path"]) / ".env"
+        if not secrets and pair["has_env"]:
+            secrets = shared.read_text(encoding="utf-8-sig")
+        if secrets:
+            atomic_write(store.env_file(back), secrets)
+
+        def work(progress):
+            manager = Manager(store)
+            manager.host_pair(
+                website, api, lambda part, step: progress(PAIR_STEPS.get((part, step), step))
+            )
+            return [*manager.notes, *self.register_autostart(store)]
+
+        return self.jobs.start("host", name, work, steps=PAIR_STEPS.values(), api=back)
+
     def act(self, name: str, action: str, body: dict) -> dict:
         store = Store()
         if name not in store.services():
             raise Missing(f"{name} does not exist any more.")
+        api = pairs.api_of(store.services(), name)
 
         def work(progress):
             manager = Manager(store, progress)
+            # A website and its API change together.
+            lifecycle = manager.lifecycle_pair if api else manager.lifecycle
+            deploy = manager.deploy_pair if api else manager.deploy
+            remove = manager.remove_pair if api else manager.remove
             if action in {"start", "stop", "restart"}:
-                manager.lifecycle(name, action)
+                lifecycle(name, action)
                 return [] if action == "stop" else self.register_autostart(store)
             if action == "deploy":
-                service = manager.deploy(name, reset_data=bool(body.get("reset_data")))
+                before = store.services()[name].released_at
+                service = deploy(name, reset_data=bool(body.get("reset_data")))
+                if before and service.released_at == before:
+                    manager.notes.append(
+                        "Nothing in your project folder had changed since the last update."
+                    )
                 return [*manager.notes, *cloudflare.refresh_cache(store, service)]
             if action == "rollback":
-                manager.deploy(name, rollback=True)
+                service = deploy(name, rollback=True)
+                return cloudflare.refresh_cache(store, service)
             elif action == "remove":
-                manager.remove(name, purge_data=bool(body.get("delete_data")))
+                remove(name, purge_data=bool(body.get("delete_data")))
             elif action == "visibility":
                 manager.set_visibility(name, str(body.get("mode")), body.get("subdomain") or None)
             elif action == "link":
@@ -330,7 +464,7 @@ class App:
             "unlink",
         }:
             raise Missing("Unknown action.")
-        return self.jobs.start(action, name, work)
+        return self.jobs.start(action, name, work, api=api.name if api else None)
 
     def save_env(self, name: str, body: dict) -> dict:
         store = Store()
@@ -348,6 +482,17 @@ class App:
             preferences.change(store, "max_upload_mb", str(int(body["max_upload_mb"])))
         self.autostart = (0.0, False)
         return {}
+
+    def data_folder(self, body: dict) -> dict:
+        """Without "confirm", only tell which folder would be used."""
+        folder = Path(str(body.get("path", "")))
+        if not body.get("confirm"):
+            return {"folder": str(location.target(folder))}
+        if any(job["status"] == "running" for job in self.jobs.all()):
+            raise SpeiiError("Wait until the current step is finished.")
+        moved = location.move(Store(), folder)
+        self.autostart = (0.0, False)
+        return {"folder": str(moved.home)}
 
     def zones(self, body: dict) -> dict:
         client = self.client(body)
@@ -395,6 +540,9 @@ class App:
             return {}
         if body.get("target") == "rules":
             webbrowser.open(blocks.RULES)
+            return {}
+        if body.get("target") == "limits":
+            webbrowser.open("https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/")
             return {}
         if body.get("target") == "told":
             webbrowser.open(blocks.TOLD)
@@ -525,6 +673,8 @@ def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> o
             return app.state()
         case ("GET", "services", name, "logs"):
             return app.logs(name, query.get("kind", "app"))
+        case ("GET", "services", name, "logs", "search"):
+            return app.search_logs(name, query)
         case ("GET", "services", name, "env"):
             return app.env(name)
         case ("POST", "inspect"):
@@ -533,12 +683,16 @@ def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> o
             return app.host(body)
         case ("POST", "services", name, "env"):
             return app.save_env(name, body)
+        case ("POST", "services", name, "browser-errors"):
+            return app.browser_errors(name, body)
         case ("POST", "services", name, action):
             return app.act(name, action, body)
         case ("POST", "welcome"):
             return app.welcome()
         case ("POST", "settings"):
             return app.settings(body)
+        case ("POST", "data-folder"):
+            return app.data_folder(body)
         case ("POST", "domain", "zones"):
             return app.zones(body)
         case ("POST", "domain", "connect"):
