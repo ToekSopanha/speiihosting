@@ -1,7 +1,7 @@
 {
   "name": "speiihosting-desktop",
   "private": true,
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",

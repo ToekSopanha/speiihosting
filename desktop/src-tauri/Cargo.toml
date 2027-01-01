@@ -3,7 +3,7 @@ name = "speiihosting-desktop"
 version = "0.0.0"
 description = "Desktop window for the SpeiiHosting core"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
 publish = false
 
 [build-dependencies]

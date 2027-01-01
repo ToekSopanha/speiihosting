@@ -55,8 +55,8 @@ BOT_SECONDS = 10
 # A site that is down for less than this is restarting or updating, not offline.
 DOWN_SECONDS = 600
 
-# The relay of SpeiiHosting's developer. It lives in the open-source code on
-# purpose: anyone can see where reports go. If you distribute your own build, put
+# The relay of SpeiiHosting's developer. It lives in the public code on purpose:
+# anyone can see where reports go. If you make your own build, put
 # your own relay here, or leave it empty to send no reports. Tests set
 # SPEIIHOSTING_REPORT_URL to nothing, so their pretend sites are never reported.
 DEFAULT_REPORT_URL = os.environ.get(

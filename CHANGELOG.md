@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **New license.** SpeiiHosting is now under the PolyForm Shield License 1.0.0. Using it stays free, also for a business, and the code stays public, but nobody may use it to offer a competing product. Version 0.5.0 and older stay under the MIT License. The name and logo have [their own rules](NAME_AND_LOGO.md).
+
 ### Fixed
 - After an app crashed on a request, a form or order sent at the same moment could get a 502 error. Such requests now always get a connection of their own, and are still never sent twice.
 - The npm package was missing the script that collects errors from visitors' browsers.

@@ -11,9 +11,9 @@ No server to rent, no router to set up, no open ports.
 
 <a href="https://github.com/ToekSopanha/speiihosting/releases/latest"><img src="assets/download.svg" width="396" alt="Download for Windows"></a>
 
-Free and open source. There is also [an app for Ubuntu](#ubuntu). On a Mac or another Linux, [install it from the source](#macos-and-other-linux).
+Free to use, and the code is public. There is also [an app for Ubuntu](#ubuntu). On a Mac or another Linux, [install it from the source](#macos-and-other-linux).
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-43953a.svg)](LICENSE)
+[![License: PolyForm Shield 1.0.0](https://img.shields.io/badge/license-PolyForm_Shield_1.0.0-43953a.svg)](#license)
 [![Python 3.10 or newer](https://img.shields.io/badge/python-3.10+-43953a.svg)](https://www.python.org/downloads/)
 [![Runs on Windows, macOS and Linux](https://img.shields.io/badge/runs_on-Windows_·_macOS_·_Linux-43953a.svg)](#install)
 
@@ -294,7 +294,9 @@ If a new version needs another table or column, add it when your app starts, not
 
 </details>
 
-## If you share your own build
+## If you build your own copy
+
+You may change SpeiiHosting and build it for yourself, your class or your company. Offering it to others as an app of your own needs permission, see [License](#license).
 
 Reports about public sites go to this project's developer. In your own build, change `DEFAULT_REPORT_URL` in `src/speiihosting/reporting.py` to your own relay, or leave it empty to send none. The same relay can turn off a public site, so use one you trust. The app always shows its users where reports go. A relay that sends them to your Telegram [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
 
@@ -315,7 +317,18 @@ uv run --locked ruff check src tests
 
 The pixel art on this page is drawn by [`assets/draw.py`](assets/draw.py), and version numbers are changed as described in [VERSION_MANAGEMENT.md](VERSION_MANAGEMENT.md).
 
-SpeiiHosting stands on [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), [Nginx](https://nginx.org), [Tauri](https://tauri.app), [Typer](https://typer.tiangolo.com) and [Podman](https://podman.io). It is free under the [MIT License](LICENSE).
+SpeiiHosting stands on [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), [Nginx](https://nginx.org), [Tauri](https://tauri.app), [Typer](https://typer.tiangolo.com) and [Podman](https://podman.io).
+
+## License
+
+SpeiiHosting is made by **mr.loverman/ToekSopanha**, under the [PolyForm Shield License 1.0.0](LICENSE). In short:
+
+- **You may** use it for free, also for your business, and host any site that follows [the rules](RULES.md). Your websites, apps and bots stay yours.
+- **You may** read the code, change it for your own use, and share copies together with the license.
+- **You may not** use the code to offer a product that competes with SpeiiHosting, not even a free one.
+- **You may not** use the [name and logo](NAME_AND_LOGO.md) for something else.
+
+The license text itself is what counts. SpeiiHosting 0.5.0 and older were published under the MIT License, and those versions stay under it. To do something the license does not allow, [ask](https://github.com/ToekSopanha/speiihosting/issues).
 
 <div align="center">
 <br>

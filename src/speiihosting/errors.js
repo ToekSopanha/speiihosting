@@ -1,3 +1,4 @@
+// Copyright 2027 mr.loverman/ToekSopanha. SPDX-License-Identifier: 0BSD (free for any website).
 // SpeiiHosting adds this to a hosted website while it serves it. It sends errors that
 // happen in a visitor's browser to the same computer that hosts the site, and nowhere else.
 (() => {
