@@ -146,7 +146,10 @@ def test_windows_batch_children_have_no_visible_console(store, tmp_path, launch)
             assert worker.status()["status"] == "running"
         else:
             assert run_logged(command, tmp_path, log) == 0
-        assert json.loads(log.read_text().strip()) == {"visible": False}
+        # A build's lines start with their time.
+        start, _, answer = log.read_text().strip().rpartition("{")
+        assert json.loads("{" + answer) == {"visible": False}
+        assert bool(start) == (launch == "build")
     finally:
         if worker:
             worker.stop()
