@@ -140,6 +140,8 @@ def drivers(codes: list[str], names: set[str], settings: Iterable[str]) -> set[s
                 found.add(own_name.get(driver, driver))
                 if not driver:
                     found.add(USUAL_DRIVER.get(kind, ""))
+                    if kind == "postgresql":  # SQLAlchemy 2.1 and newer want this one
+                        found.add("psycopg")
     if "pymysql" in names:  # pymysql.install_as_MySQLdb() takes its place
         found.discard("MySQLdb")
     return found & KNOWN.keys()

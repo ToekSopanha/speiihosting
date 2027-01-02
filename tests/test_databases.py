@@ -103,6 +103,25 @@ def test_the_database_is_found(tmp_path, files, env, expected):
 
 
 @pytest.mark.parametrize(
+    "text",
+    ["db((" * 120_000, "config = " + " " * 490_000, "a" * 490_000, "db" * 240_000, "\n" * 490_000,
+     "mysql://" * 60_000, "process.env.A || " * 28_000, "import " + "a, " * 160_000],
+    ids=["brackets", "spaces", "letters", "db", "lines", "addresses", "settings", "imports"],
+)  # fmt: skip
+def test_bundled_code_does_not_keep_the_app_busy(text):
+    start = time.monotonic()
+    texts = [databases.COMMENT.sub("", "import pymysql\n" + text)]
+    databases.advice(texts, {}, databases.find(texts, {}))
+    assert time.monotonic() - start < 3
+
+
+def test_a_settings_file_that_cannot_be_read_does_not_stop_the_add_screen(tmp_path):
+    (tmp_path / "app.py").write_text("import flask, pymysql")
+    (tmp_path / ".env").write_bytes(b"DB_HOST=\xff\xfe\x00")
+    assert explain(tmp_path)["databases"][0]["kind"] == "MySQL"
+
+
+@pytest.mark.parametrize(
     "files,env,words",
     [
         ({}, "HOST=localhost\nPORT=3306\nDATABASE=shop", "DB_PORT"),
@@ -330,7 +349,7 @@ def test_the_add_screen_knows_the_database(tmp_path, server):
         ("import psycopg", (), ["psycopg[binary]"]),
         ("from flaskext.mysql import MySQL", (), ["flask-mysql"]),
         ("import sqlalchemy", ("mysql+pymysql://root@localhost/a",), ["pymysql[rsa]", "sqlalchemy"]),
-        ("import sqlalchemy\nU='postgresql://localhost/a'", (), ["psycopg2-binary", "sqlalchemy"]),
+        ("import sqlalchemy\nU='postgresql://localhost/a'", (), ["psycopg2-binary", "psycopg[binary]", "sqlalchemy"]),
         ("import sqlalchemy\nU='mysql+mysqlconnector://localhost/a'", (), ["mysql-connector-python", "sqlalchemy"]),
         ("import sqlalchemy", ("mysql+mysqldb://localhost/a",), ["mysqlclient", "sqlalchemy"]),
         ("import sqlalchemy", ("mysql+stranger://localhost/a",), ["sqlalchemy"]),
@@ -350,7 +369,8 @@ def test_the_packages_for_a_database_are_installed(tmp_path, code, settings, exp
         ("mysql.connector.errors.DatabaseError: 2003 (HY000): Can't connect to MySQL server on 'localhost:3306' (10061)", "XAMPP"),
         ("pymysql.err.OperationalError: (2003, \"Can't connect to MySQL server on 'localhost' ([Errno 61] Connection refused)\")", "XAMPP"),
         ("Error: connect ECONNREFUSED 127.0.0.1:3306", "XAMPP"),
-        ('connection to server at "localhost" (::1), port 5432 failed: Connection refused', "XAMPP"),
+        ('connection to server at "localhost" (::1), port 5432 failed: Connection refused', "computer. Start it."),
+        ("MongooseServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017", "computer. Start it."),
         ("Error: connect ECONNREFUSED 10.0.0.5:3306", "another program"),
         ("Error: connect ECONNREFUSED 127.0.0.1:8000", "another program"),
         ("(1045, \"Access denied for user 'root'@'localhost' (using password: NO)\")", "password"),
@@ -363,6 +383,7 @@ def test_the_packages_for_a_database_are_installed(tmp_path, code, settings, exp
         ("2006 (HY000): MySQL server has gone away", "Press Restart"),
         ("RuntimeError: 'cryptography' package is required for sha256_password", "cryptography"),
         ("ModuleNotFoundError: No module named 'MySQLdb'", "mysqlclient"),
+        ("ModuleNotFoundError: No module named 'psycopg'", "psycopg[binary]"),
     ],
 )  # fmt: skip
 def test_database_errors_are_explained(line, words):

@@ -12,6 +12,7 @@ import socket
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -75,11 +76,12 @@ CHOSEN = re.compile(
     r"django\.(?:db|contrib\.gis\.db)\.backends\.(\w+)"
     r"|\b(?:dialect|client|type|provider)[\"']?\s*[:=]\s*[\"'](\w+)[\"']"
 )
-COMMENT = re.compile(r"^\s*(?:#|//).*$", re.MULTILINE)
-# What can hold an address that is typed in the code.
+COMMENT = re.compile(r"^[ \t]*(?:#|//).*$", re.MULTILINE)
+# What can hold an address that is typed in the code. Bundled code has words without an end,
+# so the lengths are limited here.
 CONNECTS = re.compile(
     r"\b(?:connect|create_?(?:connection|pool)|Client|Pool|Sequelize|DataSource|DATABASES"
-    r"|\w*(?:config|conn|db)\w*)\s*(?:=\s*(?:dict\s*)?|:\s*)?(?=[({])",
+    r"|\w{0,30}(?:config|conn|db)\w{0,30})\s*(?:=\s*(?:dict\s*)?|:\s*)?(?=[({])",
     re.IGNORECASE,
 )
 TYPED = {
@@ -112,7 +114,7 @@ NEEDED = re.compile(
     r"environ\[\s*[\"'](\w+)[\"']\s*\]"
     r"|(?:getenv|environ\.get)\(\s*[\"'](\w+)[\"']\s*\)(?!\s*or\b)"
     r"|process\.env\.(\w+)(?!\w|\s*(?:\|\||\?\?))"
-    r"|^\s*url\s*=\s*env\(\s*\"(\w+)\"",  # Prisma
+    r"|^[ \t]*url\s*=\s*env\(\s*\"(\w+)\"",  # Prisma
     re.MULTILINE,
 )
 NAME = r"[\w-]{1,64}"
@@ -233,7 +235,7 @@ def inside(text: str) -> str:
 
 def typed_in(text: str) -> dict[str, str]:
     """The address that is typed where this code connects."""
-    for start in CONNECTS.finditer(text):
+    for start in islice(CONNECTS.finditer(text), 300):
         part = inside(text[start.end() :])
         if TYPED["host"].search(part):
             return {
@@ -256,8 +258,9 @@ def from_code(texts: list[str]) -> list[Database]:
             for part in (match[1] or match[2] or match[3]).split(","):
                 module = part.split()[0] if part.strip() else ""
                 imported.add(DRIVER.get(module) or DRIVER.get(module.split(".")[0]))
-        for kind in (chosen | imported) - {None}:
-            typed = typed_in(text)
+        kinds = (chosen | imported) - {None}
+        typed = typed_in(text) if kinds else {}
+        for kind in kinds:
             port = number(typed.get("port"))
             found.append(
                 Database(
@@ -339,7 +342,14 @@ def understand(folder: Path, values: dict[str, str]) -> tuple[list[Database], li
 
 
 def own_settings(folder: Path) -> dict[str, str]:
-    return app_values(*(folder / name for name in ENV_FILES if (folder / name).is_file()))
+    values = {}
+    for name in ENV_FILES:
+        try:
+            if (folder / name).is_file():
+                values |= app_values(folder / name)
+        except (OSError, ValueError):
+            continue  # Hosting says what is wrong with it. Looking must not fail.
+    return values
 
 
 # ---- is it running? -----------------------------------------------------------

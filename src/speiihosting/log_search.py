@@ -503,6 +503,8 @@ BARS = 60
 
 HINTS = (
     (r"No module named '_?MySQLdb'", "Add mysqlclient to requirements.txt, then update."),
+    (r"No module named 'psycopg'", "Add psycopg[binary] to requirements.txt, then update."),
+    (r"No module named 'psycopg2", "Add psycopg2-binary to requirements.txt, then update."),
     (
         r"Can not find valid pkg-config name|mysql_config: not found|mysql_config not found",
         "mysqlclient needs more on Ubuntu. Run in a terminal: sudo apt install pkg-config "
@@ -558,11 +560,15 @@ HINTS = (
         "Add cryptography to requirements.txt, then update.",
     ),
     (
-        r"(?i)(?:refused|can't connect).*(?:localhost|127\.0\.0\.1|::1).{0,20}"
-        r"\b(?:3306|5432|27017)\b"
-        r"|(?:localhost|127\.0\.0\.1|::1).{0,20}\b(?:3306|5432|27017)\b.*refused"
+        r"(?i)(?:refused|can't connect).*(?:localhost|127\.0\.0\.1|::1).{0,20}\b3306\b"
+        r"|(?:localhost|127\.0\.0\.1|::1).{0,20}\b3306\b.*refused"
         r"|can't connect to (?:local )?mysql server.*(?:localhost|127\.0\.0\.1|socket)",
-        "The database is not running on this computer. Start it, for example in XAMPP.",
+        "MySQL is not running on this computer. Start it, for example in XAMPP.",
+    ),
+    (
+        r"(?i)(?:refused|can't connect).*(?:localhost|127\.0\.0\.1|::1).{0,20}\b(?:5432|27017)\b"
+        r"|(?:localhost|127\.0\.0\.1|::1).{0,20}\b(?:5432|27017)\b.*refused",
+        "The database is not running on this computer. Start it.",
     ),
     (
         r"ECONNREFUSED|Connection refused|actively refused|Can't connect to (?:MySQL|server)",

@@ -11,9 +11,9 @@ import re
 from pathlib import Path
 
 from .config import Service, SpeiiError
+from .databases import own_settings
 from .packages import read_text
 from .projects import EXCLUDED, OUTPUTS, manifest, project_name
-from .security import app_values
 
 WEBSITE_NAMES = {"frontend", "front", "client", "web", "website", "webapp", "ui", "www"}
 API_NAMES = {"backend", "back", "server", "api", "service"}
@@ -155,7 +155,7 @@ def describe(source: Path, explain) -> dict | None:
     website, api = found
     path = prefix(website)
     shared = (source / ".env").is_file() and not (api / ".env").is_file()
-    settings = app_values(source / ".env") if shared else None
+    settings = own_settings(source) if shared else None
     site_details, api_details = explain(website), explain(api, settings)
     return {
         "name": project_name(source, None) if website != source else site_details["name"],
