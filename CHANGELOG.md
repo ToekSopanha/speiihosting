@@ -12,9 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - **Visitors could read PHP files.** A folder with an `index.html` and PHP files, such as `login.php`, was published as a normal website. Opening `/login.php` gave the code itself, with any database password in it. PHP files now stay out of public websites. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in its PHP files.**
 
-### Security
-- **Visitors could read PHP files.** A folder with an `index.html` and PHP files, such as `login.php`, was published as a normal website. Opening `/login.php` gave the code itself, with any database password in it. PHP files now stay out of public websites. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in its PHP files.**
-
 ### Added
 - **The app knows your database.** Your project keeps using the MySQL, MariaDB, PostgreSQL, MongoDB or SQL Server that is already on your computer, with the same data. Nothing new is installed. The app shows which one it is and if it runs, before you add a project and on its page. It only looks: it never changes, stops or updates your database, and it never shows or sends your password.
 - When the database is off, the app says so and how to start it, for example in XAMPP. When it is back, a stopped project starts again within seconds. Before, this could take minutes.
