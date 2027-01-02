@@ -51,6 +51,10 @@ served() { curl -fsS "$address" | grep -q 'Hello from Ubuntu'; }
 wait_for served
 echo "$address answers"
 
+say "Root is told to use a normal user, before every page is an error 500"
+told=$(cd "$site" && sudo -H "$core" -I -m speiihosting host-front --name root --local 2>&1) && exit 1
+echo "$told" | tr '\n' ' ' | grep -q 'normal user'
+
 say "Host a small JavaScript app with the Node.js inside the app"
 app=$(mktemp -d)
 echo '{"name": "first", "scripts": {"start": "node index.js"}}' > "$app/package.json"

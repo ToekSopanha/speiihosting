@@ -241,6 +241,36 @@ def test_the_first_screen_is_shown_until_the_user_continues(panel, monkeypatch):
     assert panel.get("/api/state").json()["welcome"] is False
 
 
+def test_a_banned_computer_shows_why_and_can_only_ask_for_a_review(panel, store, monkeypatch):
+    sent, launched = [], []
+    monkeypatch.setattr(api.reporting, "DEFAULT_REPORT_URL", "https://relay.example.com/report")
+    monkeypatch.setattr(api.webbrowser, "open", launched.append)
+    monkeypatch.setattr(api, "reveal", launched.append)
+    still = {"computer": True, "sites": [], "banned": True, "why": "shop: a fake bank"}
+
+    def send(url, body):
+        sent.append(body)
+        return {"blocked": {**still, "review": {"": "open"}}, "latest": "99.0.0"}
+
+    monkeypatch.setattr(api.reporting.Reporter, "send", staticmethod(send))
+    assert panel.get("/api/state").json()["banned"] is None
+    api.blocks.save(store, still)
+    assert panel.get("/api/state").json()["banned"] == {"why": "shop: a fake bank", "review": None}
+    for path in ("services", "inspect", "settings", "hosting", "data-folder", "services/x/remove"):
+        answer = panel.post(f"/api/{path}", json={"running": True})
+        assert answer.status_code == 400 and "banned" in answer.json()["error"], path
+    for target in ("data", "rules", "help", "download"):
+        assert panel.post("/api/open", json={"target": target}).status_code == 200
+    github = "https://github.com/ToekSopanha/speiihosting/"
+    assert launched[0] == store.home and all(each.startswith(github) for each in launched[1:])
+    assert panel.post("/api/review", json={"text": " "}).status_code == 400
+    assert panel.post("/api/review", json={"text": "Hi", "name": "none"}).status_code == 404
+    assert panel.post("/api/review", json={"text": "It was homework"}).status_code == 200
+    assert sent[0]["text"] == "It was homework" and "site" not in sent[0]
+    state = panel.get("/api/state").json()
+    assert (state["banned"]["review"], state["update"]) == ("open", "99.0.0")
+
+
 NODE_API = """
 const http = require('http'); const VERSION = 'v1';
 http.createServer((request, response) => response.end(VERSION + ' ' + request.url))

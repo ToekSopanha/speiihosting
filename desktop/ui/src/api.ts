@@ -8,6 +8,9 @@ export interface Route {
   frontend?: string;
 }
 
+/** What became of the question about a block: still waiting, or the answer was no. */
+export type Review = "open" | "kept" | null;
+
 export interface Service {
   name: string;
   type: Kind;
@@ -20,6 +23,7 @@ export interface Service {
   visibility: Visibility;
   desired_status: "running" | "stopped";
   blocked: boolean;
+  review: Review;
   status: string;
   health: { status: string; http_status?: number; failures?: number };
   restarts: number;
@@ -37,6 +41,9 @@ export interface Service {
   data_directory: string;
   error: string | null;
   stages: { tunnel_connected: boolean | null; address_ready: boolean | null };
+  /** Why there is no free address yet, and the seconds until it is asked for again. */
+  address_problem: string | null;
+  address_retry_in: number;
 }
 
 export interface Job {
@@ -56,6 +63,11 @@ export interface Job {
 export interface State {
   version: string;
   welcome: boolean;
+  /** Pressed Continue before, in a version that sent less. */
+  returning: boolean;
+  banned: { why: string; review: Review } | null;
+  /** The newest version, when it is newer than this one. */
+  update: string | null;
   hosting: boolean;
   problem: string | null;
   services: Service[];
@@ -207,6 +219,7 @@ export const api = {
   dataFolder: (path: string, confirm = false) =>
     request<{ folder: string }>("POST", "data-folder", { path, confirm }),
   welcome: () => request<object>("POST", "welcome"),
+  review: (text: string, name?: string) => request<object>("POST", "review", { text, name }),
   open: (target: string, name?: string) => request<object>("POST", "open", { target, name }),
 };
 

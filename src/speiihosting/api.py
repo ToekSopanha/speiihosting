@@ -226,6 +226,10 @@ class App:
         return {
             "version": __version__,
             "welcome": reporting.must_ask(store),
+            # The first screen is shown again when a new version sends more than before.
+            "returning": bool(read_json(store.home / "welcome.json", {}).get("accepted")),
+            "banned": blocks.banned(store),
+            "update": reporting.update(store),
             "hosting": running,
             "problem": (plain(runtime.get("infrastructure_error") or "") or None)
             if running
@@ -547,7 +551,16 @@ class App:
         if body.get("target") == "told":
             webbrowser.open(blocks.TOLD)
             return {}
+        if body.get("target") == "help":
+            webbrowser.open(blocks.HELP)
+            return {}
+        if body.get("target") == "download":
+            webbrowser.open(blocks.DOWNLOAD)
+            return {}
         store = Store()
+        if body.get("target") == "data":
+            reveal(store.home)
+            return {}
         service = describe(store, store.resolve(str(body.get("name"))), disk=False)
         if body.get("target") == "folder":
             reveal(Path(service["source"]))
@@ -565,6 +578,31 @@ class App:
         # It waits between its tries, and must not keep a closed window alive.
         threading.Thread(target=reporting.say_hello, args=(store,), daemon=True).start()
         return {}
+
+    def review(self, body: dict) -> dict:
+        """The user says why a block or a ban is a mistake."""
+        store = Store()
+        name = body.get("name")
+        if name is not None and name not in store.services():
+            raise Missing(f"{name} does not exist any more.")
+        reporting.ask_review(store, name, str(body.get("text", "")))
+        return {}
+
+    def keep_asking(self) -> None:
+        """Hear about a ban, or that it ended, while the window is open.
+
+        The supervisor asks too, but it does not run when nothing is hosted.
+        """
+        first = True
+        while True:
+            try:
+                store = Store()
+                if reporting.accepted(store) and (first or not alive(store, "speii-daemon")):
+                    reporting.ask_now(store)
+            except (SpeiiError, OSError):
+                pass  # Such as a data folder on a drive that is away for now.
+            first = False
+            time.sleep(reporting.ASK_SECONDS)
 
     def resume(self) -> None:
         """Opening the app brings sites back, unless the user stopped hosting."""
@@ -667,7 +705,13 @@ def handler(app: App, token: str, page: Path):
     return Handler
 
 
+# All that the window can do on a banned computer.
+WHILE_BANNED = {"welcome", "open", "review"}
+
+
 def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> object:
+    if method == "POST" and parts[0] not in WHILE_BANNED:
+        blocks.require_not_banned(Store())
     match (method, *parts):
         case ("GET", "state"):
             return app.state()
@@ -689,6 +733,8 @@ def route(app: App, method: str, parts: list[str], body: dict, query: dict) -> o
             return app.act(name, action, body)
         case ("POST", "welcome"):
             return app.welcome()
+        case ("POST", "review"):
+            return app.review(body)
         case ("POST", "settings"):
             return app.settings(body)
         case ("POST", "data-folder"):
@@ -736,6 +782,7 @@ def serve(port: int = 0, browser: bool = False, parent: bool = False) -> None:
         webbrowser.open(url)
     threading.Thread(target=app.resume, daemon=True).start()
     threading.Thread(target=reporting.say_hello, args=(Store(),), daemon=True).start()
+    threading.Thread(target=app.keep_asking, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

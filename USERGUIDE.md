@@ -1831,6 +1831,39 @@ npm install  # Generates package-lock.json automatically
 
 ### Common Issues
 
+#### Issue: "500 Internal Server Error"
+
+**1. Where do you see it?** Open the site on your own computer first, with the
+`http://127.0.0.1:...` address.
+
+**2. Ubuntu: did you start SpeiiHosting as root or with `sudo`?** Then every page of a
+website is an error 500, because the web server may not open root's folders. Check it:
+
+```bash
+whoami    # must not say root
+```
+
+Use a normal user and add the project again there. On a server where you have only root:
+
+```bash
+adduser student
+su - student
+```
+
+**3. Is it your own app (Python or Node.js)?** Then the mistake is in the app. Its log
+shows the file and the line:
+
+```bash
+speiihos logs <name> -n 100
+```
+
+On Ubuntu, `Home.html` and `home.html` are two different files. On Windows they are the
+same. A wrong capital letter is a common reason that an app works on Windows and gives an
+error 500 on Ubuntu.
+
+**4. The app says "No address yet" with error 500?** Then Cloudflare could not give a free
+address. Your project is fine. The app asks again by itself.
+
 #### Issue: "Invalid input. Check names, domains, ports..." during setup
 
 **Symptoms:**

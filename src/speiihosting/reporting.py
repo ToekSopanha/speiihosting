@@ -8,11 +8,13 @@ It also says hello once after the app was installed or updated, when the user
 has read the notice on the first screen and pressed Continue. The relay then
 shows its operator the IP address the hello came from.
 
-Reports go to DEFAULT_REPORT_URL below, and the app says so wherever a site is
-made public. `speiihos config set report_url https://...` changes it on one
-computer. Because the destination is a plain URL, no secret ships inside the
-app: a small relay the operator runs holds the Telegram token and forwards what
-it receives (see telegram-relay/).
+Every answer says what the operator blocked, and which version is the newest.
+
+Reports go to BUILT_IN below, and the app says so wherever a site is made
+public. Code that is not the installed app can use another relay, with
+`speiihos config set report_url https://...`. Because the destination is a plain
+URL, no secret ships inside the app: a small relay the operator runs holds the
+Telegram token and forwards what it receives (see telegram-relay/).
 """
 
 from __future__ import annotations
@@ -35,7 +37,8 @@ import httpx
 
 from . import __version__, blocks, bots
 from .cloudflare import QuickTunnel
-from .config import Service
+from .config import Service, SpeiiError
+from .machine import machine_code
 from .storage import Store, read_json, write_json
 
 # A quiet heartbeat so the operator can tell an install is still alive even when
@@ -43,8 +46,8 @@ from .storage import Store, read_json, write_json
 HEARTBEAT_SECONDS = 6 * 3600
 # How long to wait before trying again when a report did not get through.
 RETRY_SECONDS = 300
-# While something is public, ask this often whether the developer blocked it, and
-# more often in the first half hour after something changed.
+# Ask this often what the developer blocked, and more often in the first half hour
+# after something public changed.
 ASK_SECONDS = 900
 ASK_SOON_SECONDS = 120
 SOON_SECONDS = 1800
@@ -59,14 +62,23 @@ DOWN_SECONDS = 600
 # anyone can see where reports go. If you make your own build, put
 # your own relay here, or leave it empty to send no reports. Tests set
 # SPEIIHOSTING_REPORT_URL to nothing, so their pretend sites are never reported.
-DEFAULT_REPORT_URL = os.environ.get(
-    "SPEIIHOSTING_REPORT_URL", "https://relay.sopanha.digital/report"
-)
+BUILT_IN = "https://relay.sopanha.digital/report"
+DEFAULT_REPORT_URL = os.environ.get("SPEIIHOSTING_REPORT_URL", BUILT_IN)
+# Ask again on the first screen when this number grows, because more is sent than before.
+# 2: the code of this computer, and questions while nothing is public.
+NOTICE = 2
+
+
+def installed_app() -> bool:
+    """Whether this is the app from the installer, and not its code from GitHub."""
+    return (Path(sys.prefix) / "speii-bin").is_dir()
 
 
 def destination(store: Store) -> str | None:
     """Where reports are sent, or None when reporting is switched off."""
-    url = (store.settings().report_url or DEFAULT_REPORT_URL).strip()
+    # In the installed app, a setting must not be a way around a ban.
+    chosen = BUILT_IN if installed_app() else store.settings().report_url or DEFAULT_REPORT_URL
+    url = chosen.strip()
     return url if url.startswith(("http://", "https://")) else None
 
 
@@ -91,6 +103,12 @@ def install_id(store: Store) -> str:
     except OSError:
         pass
     return value
+
+
+def who(store: Store) -> dict:
+    """What a message says about its sender. The code of the computer needs the new notice."""
+    computer = machine_code() if accepted(store) else None
+    return {"install": install_id(store)} | ({"machine": computer} if computer else {})
 
 
 def public_sites(services: dict[str, Service], payload: dict) -> list[dict]:
@@ -261,7 +279,7 @@ class Reporter:
             if not self.pending.done():
                 return  # a send is already in flight; look again next cycle
             failed = self.pending.result() is None
-            self.obey(store, url, self.pending.result())
+            obey(store, url, self.pending.result())
             if failed and now - self.last_sent < RETRY_SECONDS:
                 return
             if not failed:
@@ -272,7 +290,7 @@ class Reporter:
         if not sites or not (failed or not quiet or any(s["event"] != "same" for s in sites)):
             return
         report = {
-            "install": install_id(store),
+            **who(store),
             "version": __version__,
             "system": system_name(),
             "sites": sites,
@@ -289,20 +307,17 @@ class Reporter:
         if self.asking:
             if not self.asking.done():
                 return
-            self.obey(store, url, self.asking.result())
+            obey(store, url, self.asking.result())
             self.asking = None
         every = ASK_SOON_SECONDS if now - self.last_sent < SOON_SECONDS else ASK_SECONDS
-        if now - self.last_asked < every or not any(map(blocks.is_reported, services.values())):
+        if now - self.last_asked < every:
+            return
+        # Who pressed Continue on the older notice was told of questions only while
+        # something is public.
+        if not accepted(store) and not any(map(blocks.is_reported, services.values())):
             return
         self.last_asked = now
-        question = {"check": True, "install": install_id(store)}
-        self.asking = self._pool.submit(self.send, url, question)
-
-    @staticmethod
-    def obey(store: Store, url: str, answer: dict | None) -> None:
-        """The supervisor reads what is saved here in its next round."""
-        if answer and "blocked" in answer and blocks.trusted(url):
-            blocks.save(store, answer["blocked"])
+        self.asking = self._pool.submit(self.send, url, {"check": True, **who(store)})
 
     def deliver(
         self,
@@ -359,14 +374,83 @@ class Reporter:
             self._pool.shutdown(wait=False)
 
 
+def obey(store: Store, url: str, answer: dict | None) -> None:
+    """Save what the relay said. The supervisor reads it in its next round."""
+    if not answer or not blocks.trusted(url):
+        return
+    if "blocked" in answer:
+        blocks.save(store, answer["blocked"])
+    latest = answer.get("latest")
+    if numbers(latest) and latest != read_json(store.home / "latest.json", {}).get("version"):
+        write_json(store.home / "latest.json", {"version": latest})
+
+
+def numbers(version: object) -> tuple[int, ...]:
+    """(0, 5, 1) for "0.5.1", and () for anything else."""
+    if not isinstance(version, str) or not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", version):
+        return ()
+    return tuple(map(int, version.split(".")))
+
+
+def update(store: Store) -> str | None:
+    """The newest version, when it is newer than this one."""
+    latest = read_json(store.home / "latest.json", {}).get("version")
+    return latest if numbers(latest) > numbers(__version__) else None
+
+
+def ask_now(store: Store) -> bool:
+    """Ask what is blocked, and wait for the answer. False when the relay did not answer."""
+    url = destination(store)
+    answer = Reporter.send(url, {"check": True, **who(store)}) if url else None
+    if url:
+        obey(store, url, answer)
+    return answer is not None
+
+
+def require_answer(store: Store) -> None:
+    """A computer must hear from the relay once before its first public project.
+
+    Otherwise a firewall could hide a ban from a new installation.
+    """
+    if host(store) and blocks.trusted(destination(store) or "") and not blocks.load(store):
+        if not ask_now(store):
+            raise SpeiiError(
+                f"SpeiiHosting could not reach {host(store)}. Your first public project needs "
+                "it once. Check your internet connection and try again."
+            )
+
+
+def ask_review(store: Store, name: str | None, text: str) -> None:
+    """Send the user's question about a block or a ban to the developer."""
+    words = blocks.one_line(text, 500)
+    if not words:
+        raise SpeiiError("Write a few words about your project first.")
+    url = destination(store)
+    question = {"review": True, **who(store), "text": words}
+    if name is not None:
+        question |= {"site": blocks.site_key(name), "name": name}
+    if not url or Reporter.send(url, question) is None:
+        # Perhaps it was asked or answered already. The next answer of the relay says so.
+        raise SpeiiError(
+            f"Your message did not arrive. You can ask one question at a time. Try again later, or write to {blocks.HELP}"
+        )
+    ask_now(store)
+
+
+def accepted(store: Store) -> bool:
+    """Whether the user saw everything that this version sends."""
+    state = read_json(store.home / "welcome.json", {})
+    return bool(state.get("accepted")) and state.get("notice", 1) >= NOTICE
+
+
 def must_ask(store: Store) -> bool:
     """Whether the first screen must still tell the user what this copy reports."""
-    return bool(host(store)) and not read_json(store.home / "welcome.json", {}).get("accepted")
+    return bool(host(store)) and not accepted(store)
 
 
 def accept(store: Store) -> None:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    write_json(store.home / "welcome.json", {"accepted": now})
+    write_json(store.home / "welcome.json", {"accepted": now, "notice": NOTICE})
 
 
 def say_hello(store: Store, pauses: tuple = HELLO_PAUSES) -> None:
@@ -376,17 +460,19 @@ def say_hello(store: Store, pauses: tuple = HELLO_PAUSES) -> None:
         # A whole class can install at the same moment; do not all try again together.
         time.sleep(pause and pause + random.uniform(0, 20))
         state, url = read_json(path, {}), destination(store)
-        if not url or not state.get("accepted") or state.get("told") == __version__:
+        if not url or not accepted(store) or state.get("told") == __version__:
             return
         hello = {
             "hello": True,
-            "install": install_id(store),
+            **who(store),
             "version": __version__,
             "system": system_name(),
             "computer": computer_model(),
         }
-        if Reporter.send(url, hello) is not None:
+        answer = Reporter.send(url, hello)
+        if answer is not None:
             write_json(path, {**state, "told": __version__})
+            obey(store, url, answer)
             return
 
 
@@ -396,5 +482,6 @@ def notice(store: Store) -> str | None:
         return None
     return (
         "To stop illegal sites, the developer sees your IP address, approximate location, computer "
-        f"model, and the sites and bots you put online. Read more: {blocks.TOLD}"
+        "model and ID, and the sites and bots you put online, and can ban a computer. "
+        f"Read more: {blocks.TOLD}"
     )

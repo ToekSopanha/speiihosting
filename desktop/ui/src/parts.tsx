@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, type Review } from "./api";
 import type { Tone } from "./status";
 
 export const Dot = ({ tone }: { tone: Tone }) => <span className={`dot ${tone}`} aria-hidden="true" />;
@@ -137,12 +137,47 @@ export function Confirm(props: {
   );
 }
 
+/** Ask the developer to look again at a blocked project, or at the whole computer without a name. */
+export function AskReview({ name, review, refresh }: { name?: string; review: Review; refresh?: () => Promise<void> }) {
+  const [text, setText] = useState("");
+  const { error, busy, run } = useAction();
+  if (review === "open") return <p className="soft">Your message was sent. The answer comes here.</p>;
+  return (
+    <form
+      className="review"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => (await api.review(text, name), refresh?.()));
+      }}
+    >
+      {review === "kept" ? (
+        <p>
+          The developer looked at it again, and it stays blocked.{" "}
+          <button type="button" className="link" onClick={() => void run(() => api.open("help"))}>
+            Write on GitHub
+          </button>
+        </p>
+      ) : (
+        <>
+          <label htmlFor="review">
+            <b>Is this a mistake?</b>
+            <small>Say what your project is for. Do not write passwords here.</small>
+          </label>
+          <textarea id="review" rows={3} maxLength={500} value={text} onChange={(event) => setText(event.target.value)} />
+          <button disabled={busy || !text.trim()}>{busy ? "Sending…" : "Ask for a review"}</button>
+        </>
+      )}
+      {error && <Notice tone="bad">{error}</Notice>}
+    </form>
+  );
+}
+
 /** One line about what this copy tells its developer. RULES.md has the full list: keep both true. */
 export function Told() {
   return (
     <p className="soft">
-      To stop illegal sites, the developer sees your IP address, approximate location, computer model, and the sites and
-      bots you put online.{" "}
+      To stop illegal sites, the developer sees your IP address, approximate location, computer model and ID, and the
+      sites and bots you put online, and can ban a computer.{" "}
       <button type="button" className="link" onClick={() => void api.open("told")}>
         Read more
       </button>
