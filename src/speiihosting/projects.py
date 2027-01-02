@@ -8,6 +8,8 @@ import re
 import shutil
 import sys
 import uuid
+from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 
 from . import packages
@@ -97,9 +99,23 @@ PRIVATE_FILES = (
     "docker-compose*",
     "compose.y*ml",
 )
-# Code for a PHP server. Without one, a visitor gets the code itself, often with a
-# database password in it. Nginx refuses these names too: see render_site.
-PHP_CODE = r"\.(php.?|phtml|phar|inc|php\.(old|orig|save|bak|dist))$"
+# Code and settings for a server. A website does not run them, so a visitor would get the
+# code itself, often with a password in it. Nginx refuses these names too: see render_site.
+BACKUP = r"(~|\.(old|orig|save|bak|dist))"
+SERVER_CODE = (
+    r"\.(php.?|phtml|phar|inc|py[cow]|rb|erb|jsp|java|aspx?|ashx"
+    r"|cs|cshtml|go|cgi|pl|ini|env)"
+    rf"{BACKUP}?$|\.py{BACKUP}$|(^|/)web\.config$"
+)
+# Also private, unless a page runs Python in the browser: see browser_python.
+PYTHON_CODE = r"\.py$"
+PAGE_TYPES = {".html", ".htm", ".js", ".mjs"}
+BROWSER_PYTHON = re.compile(
+    r"""<(py|mpy)-(script|config|repl|editor|game|terminal)\b"""
+    r"""|\b(loadPyodide|stlite\.mount|Sk\.configure)\s*\(|@stlite/"""
+    r"""|<script\b[^>]*\stype\s*=\s*["']?((py|mpy)(-editor|-game)?|text/python3?)["'\s>]""",
+    re.IGNORECASE,
+)
 
 
 def has_build(source: Path) -> bool:
@@ -283,27 +299,52 @@ def ignore(directory: str, names: list[str]) -> set[str]:
     }
 
 
-def private_file(name: str) -> bool:
-    """Files that must stay out of a public web root. /.well-known is public by design."""
+def private_file(name: str, python: bool = False) -> bool:
+    """Files that must stay out of a public web root. /.well-known is public by design.
+
+    python: a page runs Python in the browser, so visitors need the .py files.
+    """
     lowered = name.lower()
     return lowered != ".well-known" and (
         any(fnmatch.fnmatchcase(lowered, pattern) for pattern in PRIVATE_FILES)
-        or re.search(PHP_CODE, lowered) is not None
+        or re.search(SERVER_CODE, lowered) is not None
+        or (not python and re.search(PYTHON_CODE, lowered) is not None)
     )
 
 
-def has_php(source: Path, without: Path | None = None) -> bool:
-    """without: as in copy_source."""
+def pages_in(source: Path, without: Path | None = None) -> Iterator[Path]:
+    """The files of a website. without: as in copy_source."""
     seen = 0
     for current, folders, names in os.walk(source):
         folders[:] = [
             name for name in folders if name not in EXCLUDED and Path(current) / name != without
         ]
-        if any(name.lower().endswith(".php") for name in names):
-            return True
+        yield from (Path(current) / name for name in names)
         seen += len(folders) + len(names)
         if seen > 20_000:  # Someone chose a whole drive.
             break
+
+
+def has_php(source: Path, without: Path | None = None) -> bool:
+    return any(path.suffix.lower() == ".php" for path in pages_in(source, without))
+
+
+def has_python(source: Path, without: Path | None = None) -> bool:
+    return any(path.suffix.lower() == ".py" for path in pages_in(source, without))
+
+
+def browser_python(source: Path, without: Path | None = None) -> bool:
+    """A page runs Python in the visitor's browser, with PyScript, Brython or Pyodide."""
+    if not has_python(source, without):
+        return False
+    pages = (p for p in pages_in(source, without) if p.suffix.lower() in PAGE_TYPES)
+    for path in islice(pages, 500):
+        try:
+            with path.open(encoding="utf-8", errors="ignore") as page:
+                if BROWSER_PYTHON.search(page.read(1_000_000)):
+                    return True
+        except OSError:
+            continue
     return False
 
 
@@ -341,11 +382,13 @@ def copy_source(
     if destination == source or source in destination.parents:
         raise SpeiiError("The hosting data directory must be outside the source project.")
 
+    python = public and browser_python(source, without)
+
     # Do not follow links to secrets or a recursive parent outside the project.
     def safe_ignore(directory: str, names: list[str]) -> set[str]:
         ignored = ignore(directory, names)
         if public:
-            ignored |= {name for name in names if private_file(name)}
+            ignored |= {name for name in names if private_file(name, python)}
         if without:
             ignored |= {name for name in names if Path(directory) / name == without}
         for name in set(names) - ignored:

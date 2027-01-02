@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.1] - 2027-01-02
+
+### Security
+- **Visitors could read Python files in a website's folder.** A folder with an `index.html` and a file such as `database.py` was published as a normal website, so opening `/database.py` gave the code, with any password in it. Python files now stay out of public websites. So do Ruby, Java, C#, Go, Perl and ASP files, and settings such as `config.ini` and `prod.env`. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in those files.**
+
+### Changed
+- A website that runs Python in the browser, with PyScript, Brython, Skulpt, Pyodide or stlite, still works: its `.py` files stay public. The app says so, because visitors can read them. Such a folder is now seen as a website, also when it has a `main.py`.
+- When a website's folder has Python files, the app says that they are left out and how to run them as an app.
+
 ## [0.6.0] - 2027-01-02
 
 ### Security

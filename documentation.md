@@ -159,6 +159,8 @@ Changes are validated with nginx -t before reload and restore the previous manag
 
 HTML/SPA routes revalidate with no-cache. Common assets under assets/static get a short cache. Hexadecimal fingerprinted filenames get a one-year immutable cache; Next.js's versioned static namespace retains immutable caching. Conservative filename detection can leave other build hash formats on shorter caching. Missing assets return 404, not index.html.
 
+Server code never goes into a public web root (`PRIVATE_FILES`, `SERVER_CODE` and `PYTHON_CODE` in `projects.py`), and Nginx answers 404 for the same code names, which also covers releases made before this existed. `.py` files are the exception when a page or script of the site runs Python in the browser (`browser_python`): each release is checked again when its Nginx settings are written. File names cannot show that a `.js` or `.json` file is meant for a server, so those are public.
+
 Cloudflare API mode creates proxied CNAMEs without overwriting unrelated records. Matching reused records are not owned and are not deleted. Ingress retains unrelated hostnames and ends with a catch-all 404. Removing an owned record checks its current target first. DNS/API operations remain external side effects; a network failure or power loss between remote creation and saving its record ID can require dashboard reconciliation. The local filesystem journal does not claim a transaction across Cloudflare and the disk.
 
 ## Deployment state machine and storage

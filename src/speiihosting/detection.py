@@ -10,9 +10,11 @@ from . import databases, pairs
 from .config import Service, SpeiiError
 from .packages import read_text
 from .projects import (
+    browser_python,
     detect,
     has_build,
     has_php,
+    has_python,
     manifest,
     project_name,
     python_app,
@@ -59,6 +61,8 @@ def suggest_type(source: Path) -> str | None:
         return "bot"
     if python_app(source):
         return "dynamic"
+    if (source / "index.html").is_file() and browser_python(source):
+        return "frontend"
     for name in ("main.py", "app.py"):
         if (source / name).is_file():
             code = read_text(source / name)
@@ -119,6 +123,16 @@ def explain_one(source: Path, settings: dict[str, str] | None = None) -> dict:
             if kind
             else "This is a PHP project. SpeiiHosting can run Laravel, but no other PHP projects yet."
         )
+    elif kind == "frontend" and not has_build(source):
+        pages = static_candidates(source)
+        if len(pages) == 1 and has_python(pages[0]):
+            message = (
+                "This website runs Python in the browser, so visitors can read its .py files. "
+                "Keep passwords out of them."
+                if browser_python(pages[0])
+                else "Python files are left out of a website, because visitors could read them. "
+                "If they are your app, choose Web app and enter its start command."
+            )
     node = bool(package)
     return {
         "path": str(source),

@@ -15,11 +15,13 @@ from .ports import allocate, listening
 from .process import alive, ensure_daemon, environment, wait_service
 from .projects import (
     Release,
+    browser_python,
     copy_source,
     executable,
     fingerprint,
     has_build,
     has_php,
+    has_python,
     prepare,
     project_name,
     run_build,
@@ -89,6 +91,14 @@ class Manager:
         if has_php(pages, without):
             self.notes.append(
                 f"{service.name}: the PHP files were left out, because SpeiiHosting cannot run them."
+            )
+        if has_python(pages, without):
+            self.notes.append(
+                f"{service.name}: a page runs Python in the browser, so visitors can read its .py "
+                "files. Keep passwords out of them."
+                if browser_python(pages, without)
+                else f"{service.name}: the Python files were left out, because a website does not "
+                "run them and visitors could read them."
             )
 
     def stage(
