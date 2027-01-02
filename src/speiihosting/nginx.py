@@ -12,7 +12,7 @@ import httpx
 
 from . import blocks
 from .config import Service, SpeiiError
-from .projects import PHP_CODE
+from .projects import PYTHON_CODE, SERVER_CODE, browser_python
 from .storage import Store, atomic_write
 from .system import quiet
 
@@ -127,8 +127,9 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
             script = f"""
         sub_filter "<head>" '<head><script src="{SCRIPT_PATH}"></script>';
         sub_filter_last_modified on;"""
-        # Older versions copied PHP files into the public folder.
-        text += f"""    location ~* "{PHP_CODE}" {{ return 404; }}
+        # Older versions copied such files into the public folder.
+        private = SERVER_CODE if browser_python(live) else f"{SERVER_CODE}|{PYTHON_CODE}"
+        text += f"""    location ~* "{private}" {{ return 404; }}
     root {quote(live)};
     index index.html;
     location ^~ /.well-known/ {{ try_files $uri =404; }}
