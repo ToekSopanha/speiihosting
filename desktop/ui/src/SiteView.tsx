@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, type Job, type Service, type State, type Visibility } from "./api";
+import { DatabaseRow } from "./Databases";
 import { LogsPage } from "./LogsPage";
 import { AskReview, Confirm, Copy, Dot, Logs, Notice, useAction } from "./parts";
 import { activeJob, apiOf, KINDS, statusOf } from "./status";
@@ -321,7 +322,7 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
           )}
         </div>
       </div>
-      <Address service={service} ready={status.tone === "good"} act={act} />
+      <Address service={service} ready={status.tone === "good" || Boolean(status.open)} act={act} />
       {service.blocked && <AskReview name={service.name} review={service.review} />}
 
       {failed && (
@@ -351,6 +352,12 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
           {warning}
         </Notice>
       ))}
+      {!stopped &&
+        program?.database_advice.map((text) => (
+          <Notice key={text} tone="info">
+            {text}
+          </Notice>
+        ))}
       {act.error && <Notice tone="bad">{act.error}</Notice>}
 
       <div className="row actions">
@@ -434,6 +441,7 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
                   </dd>
                 </>
               )}
+              {program && !stopped && <DatabaseRow databases={program.databases} />}
               {program && !stopped && (
                 <>
                   <dt>Using now</dt>

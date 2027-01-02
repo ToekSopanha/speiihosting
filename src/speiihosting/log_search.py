@@ -502,6 +502,14 @@ STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 2
 BARS = 60
 
 HINTS = (
+    (r"No module named '_?MySQLdb'", "Add mysqlclient to requirements.txt, then update."),
+    (r"No module named 'psycopg'", "Add psycopg[binary] to requirements.txt, then update."),
+    (r"No module named 'psycopg2", "Add psycopg2-binary to requirements.txt, then update."),
+    (
+        r"Can not find valid pkg-config name|mysql_config: not found|mysql_config not found",
+        "mysqlclient needs more on Ubuntu. Run in a terminal: sudo apt install pkg-config "
+        "build-essential default-libmysqlclient-dev. Then update.",
+    ),
     (
         r"No module named '([\w.]+)'",
         "Python does not have {0}. Add its package to requirements.txt, then update.",
@@ -523,6 +531,45 @@ HINTS = (
         "The file is missing or has another name. Capital letters count.",
     ),
     (r"KeyError: '([A-Z][A-Z0-9_]+)'", "If {0} is a secret setting, add it in Secret settings."),
+    (
+        r"(?i)Access denied for user '|password authentication failed for user"
+        r"|(?:mongo|OperationFailure).*authentication failed",
+        "The database refused the user name or the password. Check them in your .env file or in "
+        "Secret settings.",
+    ),
+    (
+        r"Unknown database '([^']+)'",
+        "There is no database {0}. Create it first, for example in phpMyAdmin.",
+    ),
+    (
+        r"database \"([^\"]+)\" does not exist",
+        "There is no database {0}. Create it first, for example in pgAdmin.",
+    ),
+    (
+        r"Table '([^']+)' doesn't exist|relation \"([^\"]+)\" does not exist",
+        "This table does not exist in the database. Create it first.",
+    ),
+    (
+        r"server has gone away|Lost connection to MySQL|MySQL Connection not available"
+        r"|server closed the connection unexpectedly|connection already closed",
+        "Your code kept an old connection to the database. Press Restart. To stop this for good, "
+        "connect again for each request.",
+    ),
+    (
+        r"'cryptography' package is required",
+        "Add cryptography to requirements.txt, then update.",
+    ),
+    (
+        r"(?i)(?:refused|can't connect).*(?:localhost|127\.0\.0\.1|::1).{0,20}\b3306\b"
+        r"|(?:localhost|127\.0\.0\.1|::1).{0,20}\b3306\b.*refused"
+        r"|can't connect to (?:local )?mysql server.*(?:localhost|127\.0\.0\.1|socket)",
+        "MySQL is not running on this computer. Start it, for example in XAMPP.",
+    ),
+    (
+        r"(?i)(?:refused|can't connect).*(?:localhost|127\.0\.0\.1|::1).{0,20}\b(?:5432|27017)\b"
+        r"|(?:localhost|127\.0\.0\.1|::1).{0,20}\b(?:5432|27017)\b.*refused",
+        "The database is not running on this computer. Start it.",
+    ),
     (
         r"ECONNREFUSED|Connection refused|actively refused|Can't connect to (?:MySQL|server)",
         "Your code could not reach another program, such as a database. Check its address and "

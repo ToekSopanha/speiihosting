@@ -1,4 +1,4 @@
-<!-- version:0.5.1 -->
+<!-- version:0.6.0 -->
 
 <div align="center">
 
@@ -135,7 +135,9 @@ speiihos app                            # open it in your browser
 - **Your project's own packages are downloaded** the first time you add it, so you need the internet then. A Python project without a `requirements.txt` gets the well-known packages its code uses, such as Flask or python-telegram-bot.
 - **Your app's data stays when you update.** SQLite databases such as `app.db`, and folders such as `uploads/`, are kept. To start again with the files in your project folder, press **Reset saved data**.
 - **You can choose where hosted copies are kept**, for example on another drive. Do it on the first screen or in **Settings**, before you add a project.
-- **PHP and databases such as MySQL are not included.** PHP files in a website's folder are left out, so nobody can read the code in them. SQLite works, because Python brings it. Your app can also use a database that already runs on your computer or online: put its `DATABASE_URL` in **Secret settings**.
+- **Your own database keeps working.** Your project uses the MySQL, MariaDB, PostgreSQL, MongoDB or SQL Server that you made it with, with the same data. You install nothing again. The app shows which one it is and if it runs, and never changes, stops or updates it. After your computer restarts, start your database as usual, for example in XAMPP. Your project then starts by itself. SQLite works too.
+- **The database settings come with your project**, in its `.env` file or its code. If you only typed them in a terminal, put them in **Secret settings**.
+- **PHP is not included.** PHP files in a website's folder are left out, so nobody can read the code in them.
 - **Uploads stop at 100 MB** on Cloudflare's free plan.
 - **The developer sees some information**, so illegal sites can be found: your IP address with its approximate location, your computer's model and system, and the sites and bots you put online. Never your files, passwords or secret settings. [The full list](RULES.md#what-the-app-tells-its-developer).
 - **Bad sites and bots are turned off.** Public sites are [checked by a program](RULES.md#how-public-sites-are-checked). If one breaks [the rules](RULES.md), the developer can turn that site or bot off, or ban the computer from the app. Your files stay, and you can ask for a review in the app. [See the code](src/speiihosting/blocks.py).

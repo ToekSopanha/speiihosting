@@ -144,6 +144,9 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         if disk
         else None,
         "recovery_pending": (site / "transaction.json").exists(),
+        # The user's own databases that this project uses, and what to change in its settings.
+        "databases": state.get("databases", []),
+        "database_advice": state.get("advice", []),
         "error": state.get("error")
         or (runtime.get("infrastructure_error") if service.proxied else None)
         or None,

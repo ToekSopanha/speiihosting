@@ -17,7 +17,16 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, blocks, cloudflare, doctor, preferences, reporting, startup
+from . import (
+    __version__,
+    blocks,
+    cloudflare,
+    databases,
+    doctor,
+    preferences,
+    reporting,
+    startup,
+)
 from .config import HealthCheck, Resources, Service, SpeiiError
 from .inspection import describe
 from .log_reader import LogReader
@@ -122,6 +131,9 @@ def report(service: Service, json_output: bool = False) -> None:
     env_file = Store(create=False).env_file(service.name)
     if env_file.is_file():
         console.print(f"Environment file: {env_file}", markup=False)
+    if service.command and service.isolation == "process":
+        for line in databases.lines(Store(create=False), service):
+            console.print(line, markup=False)
     for warning in warnings:
         console.print(warning, style="yellow", markup=False)
     if service.backend:

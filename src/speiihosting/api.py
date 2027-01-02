@@ -139,6 +139,7 @@ WORDING = [
         r"(\S+) exited during startup\..*",
         r"\1 stopped right after it started. Its messages show why.",
     ),
+    (r": speiihos logs \S+\.$", "."),
     (r"(\S+) crashed\. Inspect.*", r"\1 stopped by itself. Its messages show why."),
     (r"did not become ready\..*", "did not answer in time. Its messages may show why."),
     (r"did not become stopped\..*", "did not stop in time. Try again."),

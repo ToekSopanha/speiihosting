@@ -6,6 +6,8 @@ export interface Status {
   tone: Tone;
   short: string;
   long: string;
+  /** People can open it, although something is wrong. */
+  open?: boolean;
 }
 
 export const KINDS: Record<string, { name: string; hint: string }> = {
@@ -50,7 +52,8 @@ export function statusOf(service: Service, state: State): Status {
   if (!api || own.tone !== "good") return own;
   const other = statusAlone(api, state);
   if (other.tone === "bad") {
-    return { tone: "bad", short: "API problem", long: `The website is online, but its API is not working. ${other.long}` };
+    const long = `The website is online, but its API is not working. ${other.long}`;
+    return { tone: "bad", short: "API problem", long, open: true };
   }
   return other.tone === "good" ? own : { ...other, long: `The website is ready. Its API: ${other.long}` };
 }
@@ -79,7 +82,18 @@ function statusAlone(service: Service, state: State): Status {
   if (service.status === "crashed" && service.type === "frontend" && service.error) {
     return { tone: "bad", short: "Not working", long: service.error };
   }
-  if (service.status === "crashed" || service.status === "recovery_required") {
+  const crashed = service.status === "crashed";
+  const off = service.databases.find((database) => database.state === "off" && (database.sure || crashed));
+  if (off && (crashed || service.status === "running")) {
+    const again = crashed ? " Your project then starts again by itself." : "";
+    return {
+      tone: "bad",
+      short: "Database is off",
+      long: `${off.kind} is not running on this computer. ${off.help}${again}`,
+      open: !crashed,
+    };
+  }
+  if (crashed || service.status === "recovery_required") {
     const retry = service.retry_in ? ` Next try in ${service.retry_in} seconds.` : "";
     return { tone: "bad", short: "Not working", long: `It keeps stopping by itself.${retry} The logs show why.` };
   }

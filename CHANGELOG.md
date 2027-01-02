@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.6.0] - 2027-01-02
 
 ### Security
 - **Visitors could read PHP files.** A folder with an `index.html` and PHP files, such as `login.php`, was published as a normal website. Opening `/login.php` gave the code itself, with any database password in it. PHP files now stay out of public websites. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in its PHP files.**
 
 ### Added
+- **The app knows your database.** Your project keeps using the MySQL, MariaDB, PostgreSQL, MongoDB or SQL Server that is already on your computer, with the same data. Nothing new is installed. The app shows which one it is and if it runs, before you add a project and on its page. It only looks: it never changes, stops or updates your database, and it never shows or sends your password.
+- When the database is off, the app says so and how to start it, for example in XAMPP. When it is back, a stopped project starts again within seconds. Before, this could take minutes.
+- The app warns about settings that work while you develop but not when hosted, such as `PORT=3306` or the Docker address `db`.
+- Common database errors are explained in Logs, such as a wrong password or a missing table.
+- More database packages are installed by themselves for a Python project without a `requirements.txt`, also the ones that only a database address names.
 - **Ask for a review.** When your site or bot was turned off, write a short message in the app. The answer comes in the app too.
 - The app says when a new version is ready, with a button to download it.
 - **Public sites and APIs are checked.** The developer sees what kind of site it is and if it looks dangerous, and decides. Nothing is turned off by itself. [How it works](RULES.md#how-public-sites-are-checked).

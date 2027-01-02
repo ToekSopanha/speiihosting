@@ -377,6 +377,11 @@ class Worker:
             self.streak = max(self.streak, FAST_RETRIES)
             self.failed(now)
 
+    def try_now(self) -> None:
+        """What it was waiting for is there, so do not wait for the next try."""
+        if not self.process:
+            self.streak, self.crashed, self.retry_at = 0, False, 0.0
+
     def note(self, text: str) -> None:
         if self.service:
             self.logger.warning(OURS + text)
@@ -482,6 +487,7 @@ class Worker:
 def wait_service(
     store: Store, service: Service, running: bool = True, timeout: float | None = None
 ) -> None:
+    from .databases import explain_stop
     from .health import probe
     from .ports import listening
 
@@ -498,10 +504,15 @@ def wait_service(
         if running and status.get("generation") == service.generation:
             if status.get("failing", 0):
                 raise SpeiiError(
-                    f"{service.name} exited during startup. Inspect speiihos logs {service.name}."
+                    explain_stop(store, service)
+                    or f"{service.name} exited during startup. "
+                    f"Inspect speiihos logs {service.name}."
                 )
             if status.get("status") == "crashed":
-                raise SpeiiError(f"{service.name} crashed. Inspect speiihos logs {service.name}.")
+                raise SpeiiError(
+                    explain_stop(store, service)
+                    or f"{service.name} crashed. Inspect speiihos logs {service.name}."
+                )
             if status.get("status") == "running" and (
                 not service.command or status.get("uptime", 0) >= 1
             ):
