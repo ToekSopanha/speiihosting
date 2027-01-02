@@ -19,6 +19,7 @@ from .projects import (
     executable,
     fingerprint,
     has_build,
+    has_php,
     prepare,
     project_name,
     run_build,
@@ -81,6 +82,15 @@ class Manager:
     def revision(self, service: Service) -> str:
         return fingerprint(service, self.store.env_file(service.name))
 
+    def copy_public(
+        self, service: Service, pages: Path, candidate: Path, without: Path | None = None
+    ) -> None:
+        copy_source(pages, candidate, public=True, without=without)
+        if has_php(pages, without):
+            self.notes.append(
+                f"{service.name}: the PHP files were left out, because SpeiiHosting cannot run them."
+            )
+
     def stage(
         self,
         service: Service,
@@ -117,14 +127,14 @@ class Manager:
                     output = static_directory(workspace, relative)
                     built = output.resolve().relative_to(workspace.resolve())
                     service.static_dir = str(service.source / built)
-                    copy_source(output, release.candidate, public=True)
+                    self.copy_public(service, output, release.candidate)
                 finally:
                     if workspace.exists():
                         shutil.rmtree(workspace)
             else:
                 output = static_directory(service.source, relative)
                 service.static_dir = str(output)
-                copy_source(output, release.candidate, public=True, without=other)
+                self.copy_public(service, output, release.candidate, other)
         else:
             copy_source(service.source, release.candidate, without=other)
             if service.isolation == "podman":

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Visitors could read PHP files.** A folder with an `index.html` and PHP files, such as `login.php`, was published as a normal website. Opening `/login.php` gave the code itself, with any database password in it. PHP files now stay out of public websites. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in its PHP files.**
+
 ### Added
 - **Ask for a review.** When your site or bot was turned off, write a short message in the app. The answer comes in the app too.
 - The app says when a new version is ready, with a button to download it.
@@ -19,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The app now also sends a code of your computer, made from the ID of Windows or Ubuntu. It asks you once before it does. [The full list](RULES.md#what-the-app-tells-its-developer).
 - The command line shows what the developer can see before your first project starts.
 - The installed app always reports to its developer's relay. `report_url` works only when you run the code yourself.
+- The app says when a project needs PHP, which it cannot run yet, except for Laravel.
 
 ### Fixed
 - **"500 Internal Server Error" on Ubuntu.** When SpeiiHosting was started as root or with `sudo`, every page of a website was an error 500. It now tells you to start it with a normal user.

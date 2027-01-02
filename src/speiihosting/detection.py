@@ -12,6 +12,7 @@ from .packages import read_text
 from .projects import (
     detect,
     has_build,
+    has_php,
     manifest,
     project_name,
     python_app,
@@ -110,6 +111,13 @@ def explain_one(source: Path) -> dict:
             "SpeiiHosting could not tell how to run this folder. "
             "Pick the folder with your index.html, package.json, main.py or bot file, "
             "or enter the start command yourself."
+        )
+    if kind in (None, "frontend") and has_php(source):
+        message = (
+            "SpeiiHosting cannot run PHP files yet, so they are left out. Your other pages work, "
+            "but a login or form that needs PHP does not."
+            if kind
+            else "This is a PHP project. SpeiiHosting can run Laravel, but no other PHP projects yet."
         )
     node = bool(package)
     return {

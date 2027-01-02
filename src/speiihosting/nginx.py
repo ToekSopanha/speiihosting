@@ -12,6 +12,7 @@ import httpx
 
 from . import blocks
 from .config import Service, SpeiiError
+from .projects import PHP_CODE
 from .storage import Store, atomic_write
 from .system import quiet
 
@@ -126,7 +127,9 @@ def render_site(service: Service, services: dict[str, Service], store: Store) ->
             script = f"""
         sub_filter "<head>" '<head><script src="{SCRIPT_PATH}"></script>';
         sub_filter_last_modified on;"""
-        text += f"""    root {quote(live)};
+        # Older versions copied PHP files into the public folder.
+        text += f"""    location ~* "{PHP_CODE}" {{ return 404; }}
+    root {quote(live)};
     index index.html;
     location ^~ /.well-known/ {{ try_files $uri =404; }}
     location / {{ try_files $uri $uri/ /index.html; add_header Cache-Control "no-cache";{script}
