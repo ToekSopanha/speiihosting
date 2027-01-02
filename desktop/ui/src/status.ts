@@ -72,9 +72,12 @@ function statusAlone(service: Service, state: State): Status {
       short: "Turned off",
       long:
         service.type === "bot"
-          ? "SpeiiHosting's developer turned this bot off for breaking the rules. Your files are safe. If this is a mistake, write to github.com/ToekSopanha/speiihosting/issues."
-          : "SpeiiHosting's developer turned this public site off for breaking the rules. Your files are safe, and you can still choose \"Only this computer\". If this is a mistake, write to github.com/ToekSopanha/speiihosting/issues.",
+          ? "SpeiiHosting's developer turned this bot off for breaking the rules. Your files are safe."
+          : "SpeiiHosting's developer turned this public site off for breaking the rules. Your files are safe, and you can still choose \"Only this computer\".",
     };
+  }
+  if (service.status === "crashed" && service.type === "frontend" && service.error) {
+    return { tone: "bad", short: "Not working", long: service.error };
   }
   if (service.status === "crashed" || service.status === "recovery_required") {
     const retry = service.retry_in ? ` Next try in ${service.retry_in} seconds.` : "";
@@ -82,6 +85,14 @@ function statusAlone(service: Service, state: State): Status {
   }
   if (service.status !== "running") {
     return { tone: "busy", short: "Starting", long: "It will be ready in a moment." };
+  }
+  // It answered, so it is not still starting.
+  if (service.health.status === "unhealthy" && (service.health.http_status ?? 0) >= 500) {
+    return {
+      tone: "bad",
+      short: "Error in the app",
+      long: `Your app runs, but answers with error ${service.health.http_status}. The mistake is in the app's own code or settings. The logs show where.`,
+    };
   }
   if (service.health.status === "unhealthy" && (service.health.failures ?? 3) < 3) {
     return { tone: "busy", short: "Starting", long: "Waiting for it to answer…" };
@@ -94,6 +105,11 @@ function statusAlone(service: Service, state: State): Status {
   }
   switch (service.visibility) {
     case "quick":
+      if (!service.url && service.address_problem) {
+        const wait = service.address_retry_in;
+        const again = wait > 5 ? `The app asks again in ${wait} seconds.` : "The app asks again in a moment.";
+        return { tone: "bad", short: "No address yet", long: `${service.address_problem} ${again}` };
+      }
       if (!service.url) return { tone: "busy", short: "Getting address", long: "Asking Cloudflare for a free web address…" };
       if (!service.stages.address_ready) {
         return {

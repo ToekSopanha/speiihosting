@@ -138,7 +138,7 @@ speiihos app                            # open it in your browser
 - **PHP and databases such as MySQL are not included.** PHP files in a website's folder are left out, so nobody can read the code in them. SQLite works, because Python brings it. Your app can also use a database that already runs on your computer or online: put its `DATABASE_URL` in **Secret settings**.
 - **Uploads stop at 100 MB** on Cloudflare's free plan.
 - **The developer sees some information**, so illegal sites can be found: your IP address with its approximate location, your computer's model and system, and the sites and bots you put online. Never your files, passwords or secret settings. [The full list](RULES.md#what-the-app-tells-its-developer).
-- **Bad sites and bots are turned off.** If one breaks [the rules](RULES.md), the developer can take the site off the internet or stop the bot. The app asks for this every few minutes while something is public or a bot runs. Your files stay, and a site still works on your own computer. [See the code](src/speiihosting/blocks.py).
+- **Bad sites and bots are turned off.** Public sites are [checked by a program](RULES.md#how-public-sites-are-checked). If one breaks [the rules](RULES.md), the developer can turn that site or bot off, or ban the computer from the app. Your files stay, and you can ask for a review in the app. [See the code](src/speiihosting/blocks.py).
 
 ## Use it from the command line
 
@@ -298,7 +298,7 @@ If a new version needs another table or column, add it when your app starts, not
 
 You may change SpeiiHosting and build it for yourself, your class or your company. Offering it to others as an app of your own needs permission, see [License](#license).
 
-Reports about public sites go to this project's developer. In your own build, change `DEFAULT_REPORT_URL` in `src/speiihosting/reporting.py` to your own relay, or leave it empty to send none. The same relay can turn off a public site, so use one you trust. The app always shows its users where reports go. A relay that sends them to your Telegram [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
+Reports about public sites go to this project's developer. In your own build, change `DEFAULT_REPORT_URL` in `src/speiihosting/reporting.py` to your own relay, or leave it empty to send none. The same relay can turn off a public site or the whole app, so use one you trust. The app always shows its users where reports go. A relay that sends them to your Telegram [runs free on Cloudflare](telegram-relay/cloudflare/README.md), or [on your own server](telegram-relay/README.md).
 
 ## Learn more and help out
 

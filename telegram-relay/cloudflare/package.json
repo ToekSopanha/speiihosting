@@ -10,6 +10,9 @@
       },
       "TELEGRAM_CHAT_ID": {
         "description": "Your own chat number. Open your new bot and press **Start**, then write to [@userinfobot](https://t.me/userinfobot) to see your number."
+      },
+      "SAFE_BROWSING_KEY": {
+        "description": "Optional, leave it empty if you have none. A free key for [Google's list of dangerous sites](https://developers.google.com/safe-browsing/v4/get-started)."
       }
     }
   }

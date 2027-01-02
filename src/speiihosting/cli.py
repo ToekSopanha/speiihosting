@@ -74,6 +74,13 @@ def guarded(function):
     return wrapper
 
 
+def tell(store: Store) -> None:
+    """The command line has no first screen, so it shows the same line before anything is sent."""
+    if reporting.must_ask(store):
+        Console(stderr=True).print(reporting.notice(store), style="yellow", markup=False)
+        reporting.accept(store)
+
+
 def report(service: Service, json_output: bool = False) -> None:
     warnings = []
     try:
@@ -94,6 +101,9 @@ def report(service: Service, json_output: bool = False) -> None:
             else f"Free public URL is still being created; run speiihos inspect {service.name}.",
             markup=False,
         )
+        problem = describe(Store(), service, disk=False)["address_problem"]
+        if problem and not url:
+            console.print(f"{problem} It is asked for again by itself.", style="yellow")
         console.print(
             "Cloudflare can need 10 minutes or more to publish it. It changes whenever hosting restarts.",
             markup=False,
@@ -316,6 +326,7 @@ def execute_host(kind: str, arguments: dict):
     if dry_run:
         emit(preview(store, source, kind, values), json_output)
         return
+    tell(store)
     manager = Manager(store)
     report(manager.host(kind, source, **values), json_output)
     for note in manager.notes:
@@ -551,6 +562,8 @@ def rollback(
 
 def change_state(name: str, action: str) -> None:
     store = Store()
+    if action != "stop":
+        tell(store)
     service = Manager(store).lifecycle(name, action)
     if global_option("json"):
         emit({**describe(store, service), "action": action}, True)
@@ -570,6 +583,7 @@ def share(
     if (quick is None) == (subdomain is None):
         raise SpeiiError("Use one of --quick, --local or --subdomain.")
     mode = "domain" if subdomain else "quick" if quick else "local"
+    tell(Store())
     report(Manager(Store()).set_visibility(name, mode, subdomain, domain))
 
 

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { api, type Job, type Service, type State, type Visibility } from "./api";
 import { LogsPage } from "./LogsPage";
-import { Confirm, Copy, Dot, Logs, Notice, useAction } from "./parts";
+import { AskReview, Confirm, Copy, Dot, Logs, Notice, useAction } from "./parts";
 import { activeJob, apiOf, KINDS, statusOf } from "./status";
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
@@ -322,6 +322,7 @@ export function SiteView({ service, state, lastJob }: { service: Service; state:
         </div>
       </div>
       <Address service={service} ready={status.tone === "good"} act={act} />
+      {service.blocked && <AskReview name={service.name} review={service.review} />}
 
       {failed && (
         <div className="notice bad" role="alert">

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from . import blocks
 from .cloudflare import QuickTunnel
 from .config import Service
 from .process import alive
@@ -88,6 +89,8 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
         "part_of": service.part_of,
         "desired_status": service.status,
         "blocked": bool(state.get("blocked")),
+        # What became of the user's question about the block: "open", "kept" or None.
+        "review": blocks.review(blocks.load(store), blocks.site_key(service.name)),
         "status": state.get("status", "inactive" if service.status == "running" else "stopped"),
         "health": state.get(
             "health", {"status": "not_configured" if not service.health else "unknown"}
@@ -132,6 +135,9 @@ def describe(store: Store, service: Service, *, disk: bool = True) -> dict:
             else None,
             "public_url_verified": service.public_verified if public else None,
         },
+        # Why there is no free address yet, and when it is asked for again.
+        "address_problem": tunnel.get("problem"),
+        "address_retry_in": tunnel.get("retry_in", 0),
         "disk_bytes": {
             name: tree_bytes(site / name) for name in ("live", "previous", "data", "environments")
         }

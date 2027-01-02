@@ -116,6 +116,11 @@ section > textarea, section > .log, section > dl, section > .setting, section > 
 
 .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 16px 18px; border-radius: 12px; background: var(--off); }
 .status b { font-size: 18px; }
+.review { display: grid; gap: 10px; justify-items: start; max-width: 560px; }
+.review textarea { font: inherit; }
+.review button:not(.link) { white-space: normal; }
+.item.update { background: var(--good); color: var(--good-ink); }
+.item.update small { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .status.good { background: var(--good); color: var(--good-ink); }
 .status.busy { background: var(--busy); color: var(--busy-ink); }
 .status.bad { background: var(--bad); color: var(--bad-ink); }

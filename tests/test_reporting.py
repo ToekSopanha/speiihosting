@@ -14,10 +14,12 @@ from pathlib import Path
 
 import psutil
 import pytest
+from typer.testing import CliRunner
 
-from speiihosting import blocks, bots, reporting
+from speiihosting import blocks, bots, cli, machine, reporting
 from speiihosting.cloudflare import QuickTunnel
-from speiihosting.config import Service
+from speiihosting.config import Service, SpeiiError
+from speiihosting.manager import Manager
 from speiihosting.process import ensure_daemon
 
 ask = reporting.Reporter.ask
@@ -226,9 +228,9 @@ def test_the_app_asks_what_is_blocked_and_remembers_it(store, tmp_path, monkeypa
 
 def test_a_block_is_refused_from_a_connection_anyone_can_change(store):
     everything = {"blocked": {"computer": True, "sites": []}}
-    reporting.Reporter.obey(store, "http://relay.example.com/report", everything)
+    reporting.obey(store, "http://relay.example.com/report", everything)
     assert blocks.load(store) == {}
-    reporting.Reporter.obey(store, "https://relay.example.com/report", everything)
+    reporting.obey(store, "https://relay.example.com/report", everything)
     assert blocks.load(store)["computer"] is True
 
 
@@ -237,11 +239,14 @@ def test_the_notice_and_the_full_list_match_what_is_sent(store, tmp_path, monkey
     sent = []
     monkeypatch.setattr(reporting.Reporter, "send", staticmethod(lambda u, r: sent.append(r) or {}))
     services, payload = sample(tmp_path)
+    reporting.accept(store)
+    monkeypatch.setattr(reporting, "machine_code", lambda: "aaaabbbbccccdddd")
     reporting.Reporter(pool=Immediate()).tick(store, services, payload)
+    assert sent[0]["machine"] == "aaaabbbbccccdddd"
     told = (Path(__file__).parents[1] / "RULES.md").read_text(encoding="utf-8")
     section = told.split("## What the app tells its developer")[1].split("\n## ")[0]
     words = {
-        "install": "random ID", "version": "app version", "system": "your system",
+        "install": "random ID", "machine": "code of your computer", "version": "app version", "system": "your system",
         "computer": "make and model", "sites": "site online or run a bot", "name": "name",
         "title": "title", "type": "type", "framework": "framework", "url": "address",
         "api": "API path", "online": "status", "event": "when it changes", "since": "start date",
@@ -250,6 +255,10 @@ def test_the_notice_and_the_full_list_match_what_is_sent(store, tmp_path, monkey
         assert words[field] in section  # a new field needs a new word there
     for private in ("IP address", "approximate location"):
         assert private in section and private in reporting.notice(store)
+    assert "model and ID" in reporting.notice(store) and "ban a computer" in reporting.notice(store)
+    # The window shows the same line.
+    page = (Path(__file__).parents[1] / "desktop/ui/src/parts.tsx").read_text(encoding="utf-8")
+    assert reporting.notice(store).split(" Read more")[0] in " ".join(page.split())
 
 
 TOKEN = "123456789:" + "AbC-" * 8 + "xyz"
@@ -338,7 +347,7 @@ def test_hello_waits_for_the_user_and_is_sent_once_per_version(store, monkeypatc
     assert not reporting.must_ask(store)
     reporting.say_hello(store, (0, 0, 0))
     assert len(sent) == 2  # the first try did not arrive
-    assert set(sent[1]) == {"hello", "install", "version", "system", "computer"}
+    assert set(sent[1]) - {"machine"} == {"hello", "install", "version", "system", "computer"}
     reporting.say_hello(store, (0,))
     assert len(sent) == 2
     monkeypatch.setattr(reporting, "__version__", "99")
@@ -485,3 +494,167 @@ def test_relay_forwards_reports_and_admits_failure(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_the_code_of_a_computer_does_not_show_its_id(tmp_path, monkeypatch):
+    number = "0123456789abcdef0123456789abcdef"
+    code = machine.code(number)
+    assert code == "73bf64a74143dd68"  # another code would end every ban
+    assert code == machine.code(" {01234567-89AB-CDEF-0123-456789ABCDEF}\n")  # as Windows writes it
+    assert code not in number and len(code) == 16
+    assert code != machine.code(number[::-1])
+    for empty in (None, "", "uninitialized", "0" * 32, "1" * 32, "not a number"):
+        assert machine.code(empty) is None
+    if sys.platform != "win32":
+        monkeypatch.setattr(machine, "FILES", (tmp_path / "none", tmp_path / "machine-id"))
+        assert machine.machine_code() is None
+        (tmp_path / "machine-id").write_text(number + "\n")
+        assert machine.machine_code() == code
+
+
+@pytest.fixture
+def relay(monkeypatch):
+    """A pretend relay. It keeps what was sent, and gives the answer that a test sets."""
+
+    class Relay:
+        answer: dict | None = {}
+        sent: list[dict] = []
+
+        def send(self, url, body):
+            self.sent.append(body)
+            return self.answer
+
+    relay = Relay()
+    relay.sent = []
+    monkeypatch.setattr(reporting, "DEFAULT_REPORT_URL", "https://relay.example.com/report")
+    monkeypatch.setattr(reporting, "machine_code", lambda: "aaaabbbbccccdddd")
+    monkeypatch.setattr(reporting.Reporter, "send", staticmethod(relay.send))
+    return relay
+
+
+BAN = {"blocked": {"computer": True, "sites": [], "banned": True, "why": "shop:\n a fake bank"}}
+
+
+def test_the_code_of_the_computer_waits_for_the_new_notice(store, tmp_path, monkeypatch, relay):
+    monkeypatch.setattr(reporting.Reporter, "ask", ask)
+    services, payload = sample(tmp_path)
+    # This person pressed Continue in a version that did not send the code.
+    (store.home / "welcome.json").write_text('{"accepted": "2026-12-01", "told": "0.5.1"}')
+    assert reporting.must_ask(store)
+    reporting.say_hello(store, (0,))
+    reporting.Reporter(pool=Immediate()).tick(store, services, payload)
+    assert relay.sent and not any("machine" in body for body in relay.sent)
+    relay.sent.clear()
+    private = reporting.Reporter(pool=Immediate())
+    private.tick(store, {}, payload)
+    assert relay.sent == []  # the old notice knew no questions while nothing is public
+    reporting.accept(store)
+    private.tick(store, {}, payload)
+    install = reporting.install_id(store)
+    assert relay.sent == [{"check": True, "install": install, "machine": "aaaabbbbccccdddd"}]
+
+
+def test_a_ban_is_saved_and_everything_is_refused_until_it_ends(store, tmp_path, relay):
+    source = tmp_path / "page"
+    source.mkdir()
+    (source / "index.html").write_text("hello")
+    manager = Manager(store)
+    relay.answer = BAN
+    assert reporting.ask_now(store)
+    assert blocks.banned(store) == {"why": "shop: a fake bank", "review": None}
+    for refused in (
+        lambda: manager.host("frontend", source, share="local"),
+        lambda: manager.host("frontend", source, share="quick"),
+        lambda: manager.lifecycle("page", "start"),
+        lambda: manager.set_visibility("page", "local"),
+        lambda: manager.deploy("page"),
+    ):
+        with pytest.raises(SpeiiError, match="banned.*shop: a fake bank.*files stay"):
+            refused()
+    relay.answer = None  # no internet: the last answer counts
+    assert not reporting.ask_now(store)
+    assert blocks.banned(store)
+    relay.answer = {"blocked": {"computer": False, "sites": []}}
+    reporting.ask_now(store)
+    assert blocks.banned(store) is None
+
+
+def test_a_new_copy_must_reach_the_relay_before_its_first_public_site(store, tmp_path, relay):
+    source = tmp_path / "page"
+    source.mkdir()
+    (source / "index.html").write_text("hello")
+    relay.answer = None
+    with pytest.raises(SpeiiError, match=r"could not reach relay\.example\.com"):
+        Manager(store).host("frontend", source, share="quick")
+    relay.answer = BAN  # the data folder was deleted, and the computer is the same
+    with pytest.raises(SpeiiError, match="banned"):
+        Manager(store).host("frontend", source, share="quick")
+    relay.sent.clear()
+    relay.answer = {"blocked": {"computer": False, "sites": []}}
+    reporting.ask_now(store)
+    reporting.require_answer(store)
+    assert len(relay.sent) == 1  # once is enough
+
+
+def test_the_user_can_ask_for_a_review(store, relay):
+    with pytest.raises(SpeiiError, match="few words"):
+        reporting.ask_review(store, None, "  \n ")
+    assert relay.sent == []
+    key = blocks.site_key("shop")
+    relay.answer = {
+        "blocked": {"computer": False, "sites": [key], "review": {key: "open", "x": "?"}}
+    }
+    reporting.ask_review(store, "shop", "My\n homework" + "!" * 600)
+    question = relay.sent[0]
+    assert (question["review"], question["site"], question["name"]) == (True, key, "shop")
+    assert question["text"].startswith("My homework!") and len(question["text"]) == 500
+    assert blocks.review(blocks.load(store), key) == "open"
+    assert blocks.review(blocks.load(store), "x") is None
+    relay.answer = None
+    with pytest.raises(SpeiiError, match="did not arrive"):
+        reporting.ask_review(store, None, "Hello")
+    assert "site" not in relay.sent[-1]
+
+
+def test_a_newer_version_is_noticed(store, monkeypatch, relay):
+    def latest(version):
+        relay.answer = {"latest": version}
+        reporting.ask_now(store)
+        return reporting.update(store)
+
+    monkeypatch.setattr(reporting, "__version__", "0.9.1")
+    assert reporting.update(store) is None
+    assert latest("0.10.0") == "0.10.0"
+    for nonsense in ("https://evil.example", "9.9", None, 7, "99999.0.0"):
+        assert latest(nonsense) == "0.10.0"  # it remembers the last good answer
+    assert latest("0.9.1") is None
+    assert latest("0.8.0") is None
+
+
+def test_the_installed_app_has_only_one_relay(store, tmp_path, monkeypatch):
+    settings = store.settings()
+    settings.report_url = "https://somewhere-else.example/report"
+    store.save_settings(settings)
+    assert reporting.host(store) == "somewhere-else.example"
+    (tmp_path / "speii-bin").mkdir()
+    monkeypatch.setattr(reporting.sys, "prefix", str(tmp_path))
+    assert reporting.destination(store) == "https://relay.sopanha.digital/report"
+
+
+def test_the_command_line_shows_the_notice_before_anything_is_sent(
+    store, tmp_path, monkeypatch, relay
+):
+    steps = []
+    monkeypatch.setenv("SPEIIHOSTING_HOME", str(store.home))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "report", lambda *_: None)
+
+    def host(self, *_, **__):
+        steps.append(reporting.accepted(self.store))
+
+    monkeypatch.setattr(cli.Manager, "host", host)
+    for shown in (True, False):  # only the first time
+        result = CliRunner().invoke(cli.app, ["host-front", "--local"])
+        assert result.exit_code == 0, result.output
+        assert ("can ban a computer" in " ".join(result.stderr.split())) is shown
+    assert steps == [True, True]

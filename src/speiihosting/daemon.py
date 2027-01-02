@@ -12,7 +12,7 @@ from .cloudflare import QuickTunnel
 from .config import SpeiiError
 from .doctor import find_binary
 from .health import HealthMonitor
-from .isolation import adapter
+from .isolation import adapter, refuse_root
 from .nginx import Nginx
 from .ports import listening
 from .process import (
@@ -178,6 +178,10 @@ def run(store: Store) -> None:
                             if unrouted is None and "Another Speii process holds" not in str(error):
                                 logger.error("Kept the old web server settings: %s", error)
                                 unrouted = set()
+                    # On a banned computer nothing runs, but the questions to the relay go on.
+                    banned = blocks.banned(store) is not None
+                    if banned:
+                        services = blocks.all_stopped(services)
                     wanted: dict[str, tuple] = {}
                     running = [s for s in services.values() if s.status == "running"]
                     public = any(s.full_domain for s in running)
@@ -294,6 +298,13 @@ def run(store: Store) -> None:
                                 if failed.get(service.name) != message:
                                     logger.error("%s: %s", service.name, message)
                                 failed[service.name] = message
+                        elif service.status == "running" and service.type == "frontend":
+                            # Hosted by root in an older version: say why every page fails.
+                            try:
+                                refuse_root()
+                                failed.pop(service.name, None)
+                            except SpeiiError as error:
+                                failed[service.name] = str(error)
                     for name in list(workers):
                         if name not in wanted or workers[name].generation != wanted[name][2]:
                             workers.pop(name).stop()
@@ -348,7 +359,7 @@ def run(store: Store) -> None:
                             {"status": "starting" if service.health else "not_configured"},
                         )
                         state["isolation"] = service.isolation
-                        state["blocked"] = service.name in blocked
+                        state["blocked"] = banned or service.name in blocked
                         states[service.name] = state
                     payload = {
                         "updated": time.time(),
@@ -370,6 +381,7 @@ def run(store: Store) -> None:
                                 state.get("url"),
                                 state.get("connected"),
                                 state.get("ready"),
+                                state.get("problem"),
                                 state.get("blocked"),
                             )
                             for name, state in {**states, **payload["infrastructure"]}.items()

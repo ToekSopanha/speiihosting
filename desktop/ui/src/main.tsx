@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChooseFolder, draftFor, ReviewProject, type Draft } from "./AddSite";
 import { api, type State } from "./api";
+import { Banned } from "./Banned";
 import { Dot, Notice, useAction } from "./parts";
 import { Settings } from "./Settings";
 import { JobView, SiteView } from "./SiteView";
@@ -45,6 +46,7 @@ function App() {
 
   if (!state) return <main className="loading">{problem ? <Notice tone="bad">{problem}</Notice> : "Loading…"}</main>;
 
+  if (state.banned) return <Banned banned={state.banned} refresh={refresh} />;
   if (state.welcome) return <Welcome state={state} refresh={refresh} />;
   const projects = projectsOf(state);
 
@@ -126,6 +128,14 @@ function App() {
         </nav>
         <footer>
           {hosting.error && <Notice tone="bad">{hosting.error}</Notice>}
+          {state.update && (
+            <button type="button" className="item update" onClick={() => void hosting.run(() => api.open("download"))}>
+              <span>
+                <b>Version {state.update} is ready</b>
+                <small>Download</small>
+              </span>
+            </button>
+          )}
           {state.services.length > 0 && (state.hosting || !working) && (
             <button
               type="button"

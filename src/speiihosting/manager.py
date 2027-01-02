@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import blocks, cloudflare, pairs, saved
+from . import blocks, cloudflare, pairs, reporting, saved
 from .config import HealthCheck, Resources, Service, SpeiiError, upgrade_service, valid_domain
-from .isolation import adapter
+from .isolation import adapter, refuse_root
 from .nginx import Nginx
 from .ports import allocate, listening
 from .process import alive, ensure_daemon, environment, wait_service
@@ -254,6 +254,7 @@ class Manager:
         strip_prefix: bool = True,
         part_of: str | None = None,
     ) -> Service:
+        blocks.require_not_banned(self.store)
         source = source.expanduser().resolve()
         if not source.is_dir():
             raise SpeiiError(f"Source directory does not exist: {source}")
@@ -263,6 +264,7 @@ class Manager:
             raise SpeiiError("Choose either a domain or the free address, not both.")
         chosen = project_name(source, name or (subdomain if subdomain != "@" else None), port)
         if share == "quick" or subdomain is not None or kind == "bot":
+            reporting.require_answer(self.store)
             blocks.require_allowed(self.store, chosen, kind)
         with self.store.service_lock(chosen):
             with self.lock():
@@ -289,8 +291,10 @@ class Manager:
                     part_of=part_of,
                     released_at=self.now,
                 )
-                if not existing and kind != "frontend":
-                    adapter(service).validate(service)
+                if not existing:
+                    refuse_root()
+                    if kind != "frontend":
+                        adapter(service).validate(service)
                 if service.name in old:
                     raise SpeiiError(f"{service.name} already exists; use deploy or choose --name.")
                 site = self.store.site(service.name)
@@ -454,6 +458,9 @@ class Manager:
         """Switch between this computer only, the free address and the user's domain."""
         if mode not in {"local", "quick", "domain"}:
             raise SpeiiError("Choose local, quick or domain.")
+        blocks.require_not_banned(self.store)
+        if mode != "local":
+            reporting.require_answer(self.store)
         with self.lock():
             old = self.store.services()
             original = self.store.resolve(identifier)
@@ -523,6 +530,8 @@ class Manager:
 
         same: whether the project folder is unchanged, when the caller knows better.
         """
+        blocks.require_not_banned(self.store)
+        refuse_root()
         with self.store.service_lock(self.store.resolve(identifier).name):
             with self.lock():
                 original = self.store.resolve(identifier)
@@ -802,6 +811,8 @@ class Manager:
                     shutil.rmtree(path)
 
     def lifecycle(self, identifier: str, action: str) -> Service:
+        if action != "stop":
+            blocks.require_not_banned(self.store)
         with self.lock():
             old = self.store.services()
             service = self.store.resolve(identifier)
