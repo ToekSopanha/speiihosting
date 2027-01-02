@@ -30,10 +30,24 @@ class RuntimeAdapter(Protocol):
     def stop(self, store: Store, service: Service) -> None: ...
 
 
+def is_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def refuse_root() -> None:
+    """Started by root, Nginx reads the files as the user "nobody".
+
+    That user cannot open root's folders, so every page is an error 500.
+    """
+    if is_root():
+        raise SpeiiError(
+            "SpeiiHosting cannot host as root. Start it with a normal user, without sudo."
+        )
+
+
 class ProcessRuntime:
     def validate(self, service: Service) -> None:
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            raise SpeiiError("Run hosted applications under a non-root user account.")
+        refuse_root()
 
     def launch(self, store: Store, service: Service) -> LaunchSpec:
         from .process import command_for, environment

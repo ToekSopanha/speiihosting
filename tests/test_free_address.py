@@ -1,6 +1,7 @@
 """Publishing without a domain, using a stand-in for cloudflared."""
 
 import json
+import sys
 import threading
 import time
 from concurrent.futures import Future
@@ -10,7 +11,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from speiihosting import blocks
+from speiihosting import blocks, isolation
 from speiihosting.cli import app
 from speiihosting.cloudflare import QuickTunnel
 from speiihosting.config import Service, SpeiiError
@@ -35,16 +36,68 @@ def eventually(predicate, timeout=15):
 def test_address_parsing_ignores_api_errors():
     tunnel = QuickTunnel()
     tunnel.line('ERR failed: Post "https://api.trycloudflare.com/tunnel": timeout')
-    assert tunnel.state() == {"url": None, "connected": False, "ready": False}
+    assert tunnel.state() == {"url": None, "connected": False, "ready": False, "problem": None}
     tunnel.line("INF |  https://two-words-here.trycloudflare.com   |")
     tunnel.line("INF Registered tunnel connection connIndex=0")
     assert tunnel.state() == {
         "url": "https://two-words-here.trycloudflare.com",
         "connected": True,
         "ready": False,
+        "problem": None,
     }
     tunnel.reset()
     assert tunnel.state()["url"] is None
+
+
+@pytest.mark.parametrize(
+    "line, words",
+    [
+        ("quick tunnel provisioning failed with status 500", "error 500"),
+        ("quick tunnel provisioning failed with status 429", "error 429"),
+        (
+            "ERR Error unmarshaling QuickTunnel response: error code: 1101 "
+            'error="invalid character" status_code="500 Internal Server Error"',
+            "error 500",
+        ),
+        ('failed to request quick Tunnel: Post "https://api.trycloudflare.com": EOF', "internet"),
+    ],
+)
+def test_the_reason_for_no_address_stays_until_there_is_one(line, words):
+    tunnel = QuickTunnel()
+    tunnel.line(line)
+    tunnel.reset()  # cloudflared ended and starts again
+    assert words in tunnel.state()["problem"]
+    tunnel.line("INF Requesting new quick Tunnel on trycloudflare.com...")
+    assert words in tunnel.state()["problem"]
+    tunnel.line("INF |  https://two-words-here.trycloudflare.com   |")
+    assert tunnel.state()["problem"] is None
+
+
+def test_an_error_500_from_cloudflare_is_explained(store, tmp_path, local_nginx, fake_cloudflared):
+    fake_cloudflared.write_text(
+        f"#!{sys.executable}\nprint('quick tunnel provisioning failed with status 500')\nexit(1)\n"
+    )
+    source = tmp_path / "hello"
+    source.mkdir()
+    (source / "index.html").write_text("hello world")
+    service = Manager(store).host("frontend", source, share="quick")
+    state = eventually(
+        lambda: (s := describe(store, store.resolve("hello")))["address_problem"] and s
+    )
+    assert "error 500" in state["address_problem"] and state["url"] is None
+    # The site itself is fine.
+    local = f"http://127.0.0.1:{service.local_port}"
+    assert httpx.get(local, trust_env=False).text == "hello world"
+
+
+def test_root_cannot_host_a_site_that_would_only_answer_error_500(
+    store, tmp_path, local_nginx, monkeypatch
+):
+    (tmp_path / "index.html").write_text("hello world")
+    monkeypatch.setattr(isolation, "is_root", lambda: True)
+    with pytest.raises(SpeiiError, match="normal user"):
+        Manager(store).host("frontend", tmp_path, name="hello", share="local")
+    assert store.services() == {}
 
 
 def test_defaults_need_no_domain_and_backends_stay_private(tmp_path):
@@ -247,6 +300,46 @@ def test_a_blocked_bot_stops_and_comes_back(store, tmp_path):
     assert (source / "bot.py").is_file() and state()["desired_status"] == "running"
     blocks.save(store, {"computer": False, "sites": []})
     eventually(lambda: state()["status"] == "running" and not state()["blocked"])
+
+
+def test_a_ban_stops_everything_and_an_unban_brings_it_back(store, tmp_path, local_nginx):
+    note, helper = tmp_path / "note", tmp_path / "helper"
+    for folder in (note, helper):
+        folder.mkdir()
+    (note / "index.html").write_text("only me")
+    (helper / "bot.py").write_text("import time\ntime.sleep(600)\n")
+    manager = Manager(store)
+    site = manager.host("frontend", note, name="note", share="local")
+    manager.host("bot", helper, name="helper")
+    page = f"http://127.0.0.1:{site.local_port}/"
+
+    def opens():
+        try:
+            return httpx.get(page, trust_env=False).text == "only me"
+        except httpx.HTTPError:
+            return False
+
+    def states():
+        return {
+            n: s["status"]
+            for n, s in read_json(store.home / "runtime.json", {})["services"].items()
+        }
+
+    eventually(opens)
+    before = (store.home / "services.json").read_bytes()
+    blocks.save(store, {"computer": True, "sites": [], "banned": True, "why": "helper: spam"})
+    eventually(lambda: not opens() and set(states().values()) == {"stopped"})
+    with pytest.raises(SpeiiError, match="This computer is banned.*helper: spam"):
+        manager.lifecycle("note", "start")
+    # It is remembered when the supervisor starts again.
+    stop_daemon(store)
+    ensure_daemon(store)
+    eventually(lambda: set(states().values()) == {"stopped"})
+    assert not opens()
+    assert (store.home / "services.json").read_bytes() == before
+    assert (note / "index.html").is_file() and (helper / "bot.py").is_file()
+    blocks.save(store, {"computer": False, "sites": []})
+    eventually(lambda: opens() and set(states().values()) == {"running"})
 
 
 def test_a_blocked_domain_is_not_served(store, tmp_path, local_nginx):

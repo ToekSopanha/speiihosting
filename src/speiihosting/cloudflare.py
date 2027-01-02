@@ -278,6 +278,10 @@ class QuickTunnel:
     """Learns the temporary address that cloudflared prints for an account-free tunnel."""
 
     ADDRESS = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")
+    # "quick tunnel provisioning failed with status 500", in older versions
+    # 'Error unmarshaling QuickTunnel response: ... status_code="500 Internal Server Error"'.
+    REFUSED = re.compile(r"quick ?tunnel.*\bstatus(?:_code)?[ =\"]+([45]\d\d)", re.IGNORECASE)
+    UNREACHED = "failed to request quick Tunnel"
 
     # Cloudflare registers the connection first and publishes the DNS name later,
     # often after a minute or more. Report the address as ready only once a
@@ -288,6 +292,8 @@ class QuickTunnel:
     def __init__(self, service: str = ""):
         self.service = service
         self.pending: Future | None = None
+        # Kept while cloudflared starts again, until it gets an address.
+        self.problem: str | None = None
         self.reset()
 
     def reset(self) -> None:
@@ -350,11 +356,24 @@ class QuickTunnel:
         match = self.ADDRESS.search(text)
         if match:
             self.url = match.group()
+            self.problem = None
+        elif refused := self.REFUSED.search(text):
+            self.problem = (
+                f"Cloudflare did not give a free address (error {refused[1]}). "
+                "The problem is at Cloudflare, not in your project."
+            )
+        elif self.UNREACHED in text:
+            self.problem = "This computer could not reach Cloudflare. Check the internet."
         if "Registered tunnel connection" in text:
             self.connected = True
 
     def state(self) -> dict:
-        return {"url": self.url, "connected": self.connected, "ready": self.ready}
+        return {
+            "url": self.url,
+            "connected": self.connected,
+            "ready": self.ready,
+            "problem": self.problem,
+        }
 
     @staticmethod
     def worker_name(service: str) -> str:

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Ask for a review.** When your site or bot was turned off, write a short message in the app. The answer comes in the app too.
+- The app says when a new version is ready, with a button to download it.
+- **Public sites and APIs are checked.** The developer sees what kind of site it is and if it looks dangerous, and decides. Nothing is turned off by itself. [How it works](RULES.md#how-public-sites-are-checked).
+- The developer can ban a computer from the app when somebody breaks the rules on purpose. The app then stops there and shows why. Your files stay.
+
+### Changed
+- The app now also sends a code of your computer, made from the ID of Windows or Ubuntu. It asks you once before it does. [The full list](RULES.md#what-the-app-tells-its-developer).
+- The command line shows what the developer can see before your first project starts.
+- The installed app always reports to its developer's relay. `report_url` works only when you run the code yourself.
+
+### Fixed
+- **"500 Internal Server Error" on Ubuntu.** When SpeiiHosting was started as root or with `sudo`, every page of a website was an error 500. It now tells you to start it with a normal user.
+- When Cloudflare cannot give a free address, for example with an error 500, the app says so and when it asks again. Before, it stayed on "Getting address".
+- An app that answers with an error 500 is no longer shown as "Not answering". The window says that the mistake is in the app, and that the logs show where.
+
 ## [0.5.1] - 2027-01-02
 
 ### Changed
