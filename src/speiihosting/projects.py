@@ -97,6 +97,9 @@ PRIVATE_FILES = (
     "docker-compose*",
     "compose.y*ml",
 )
+# Code for a PHP server. Without one, a visitor gets the code itself, often with a
+# database password in it. Nginx refuses these names too: see render_site.
+PHP_CODE = r"\.(php.?|phtml|phar|inc|php\.(old|orig|save|bak|dist))$"
 
 
 def has_build(source: Path) -> bool:
@@ -283,9 +286,25 @@ def ignore(directory: str, names: list[str]) -> set[str]:
 def private_file(name: str) -> bool:
     """Files that must stay out of a public web root. /.well-known is public by design."""
     lowered = name.lower()
-    return lowered != ".well-known" and any(
-        fnmatch.fnmatchcase(lowered, pattern) for pattern in PRIVATE_FILES
+    return lowered != ".well-known" and (
+        any(fnmatch.fnmatchcase(lowered, pattern) for pattern in PRIVATE_FILES)
+        or re.search(PHP_CODE, lowered) is not None
     )
+
+
+def has_php(source: Path, without: Path | None = None) -> bool:
+    """without: as in copy_source."""
+    seen = 0
+    for current, folders, names in os.walk(source):
+        folders[:] = [
+            name for name in folders if name not in EXCLUDED and Path(current) / name != without
+        ]
+        if any(name.lower().endswith(".php") for name in names):
+            return True
+        seen += len(folders) + len(names)
+        if seen > 20_000:  # Someone chose a whole drive.
+            break
+    return False
 
 
 def fingerprint(service: Service, secrets: Path) -> str:

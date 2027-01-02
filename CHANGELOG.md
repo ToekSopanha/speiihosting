@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Security
+- **Visitors could read PHP files.** A folder with an `index.html` and PHP files, such as `login.php`, was published as a normal website. Opening `/login.php` gave the code itself, with any database password in it. PHP files now stay out of public websites. Websites that are already online are protected as soon as the app is updated. **If you put such a project online, change the passwords in its PHP files.**
+
+### Changed
+- The app says when a project needs PHP, which it cannot run yet, except for Laravel.
+
 ## [0.5.1] - 2027-01-02
 
 ### Changed
