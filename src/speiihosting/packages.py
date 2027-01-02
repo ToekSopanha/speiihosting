@@ -11,6 +11,7 @@ import ast
 import os
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 KNOWN = {
@@ -42,6 +43,27 @@ KNOWN = {
     "telebot": "pytelegrambotapi",
     "telegram": "python-telegram-bot",
     "telethon": "telethon",
+    # databases
+    "aiomysql": "aiomysql",
+    "asyncpg": "asyncpg",
+    "flask_mysqldb": "flask-mysqldb",
+    "flask_pymongo": "flask-pymongo",
+    "flaskext.mysql": "flask-mysql",
+    "mariadb": "mariadb",
+    "mongoengine": "mongoengine",
+    "motor": "motor",
+    "mysql.connector": "mysql-connector-python",
+    "MySQLdb": "mysqlclient",
+    "peewee": "peewee",
+    "pg8000": "pg8000",
+    "psycopg": "psycopg[binary]",
+    "psycopg2": "psycopg2-binary",
+    "pymongo": "pymongo",
+    "pymssql": "pymssql",
+    # Without the extra, it cannot log in to MySQL 8 or newer.
+    "pymysql": "pymysql[rsa]",
+    "pyodbc": "pyodbc",
+    "sqlmodel": "sqlmodel",
     # data, files and the web
     "aiohttp": "aiohttp",
     "anthropic": "anthropic",
@@ -56,15 +78,11 @@ KNOWN = {
     "jwt": "pyjwt",
     "lxml": "lxml",
     "matplotlib": "matplotlib",
-    "mysql.connector": "mysql-connector-python",
     "numpy": "numpy",
     "openai": "openai",
     "openpyxl": "openpyxl",
     "pandas": "pandas",
     "PIL": "pillow",
-    "psycopg2": "psycopg2-binary",
-    "pymongo": "pymongo",
-    "pymysql": "pymysql",
     "pytz": "pytz",
     "qrcode": "qrcode",
     "requests": "requests",
@@ -73,6 +91,10 @@ KNOWN = {
     "sqlalchemy": "sqlalchemy",
     "yaml": "pyyaml",
 }
+# SQLAlchemy and Django import the driver by themselves, so the code never names it.
+URL_DRIVER = re.compile(r"\b(mysql|mariadb|postgres|postgresql|mssql)(?:\+(\w+))?://")
+USUAL_DRIVER = {"mysql": "MySQLdb", "postgresql": "psycopg2"}
+DJANGO_DRIVER = re.compile(r"django\.db\.backends\.(mysql|postgresql)\b")
 SKIP = {"node_modules", "venv", ".venv", "env", "__pycache__", ".git", "site-packages"}
 MAX_FILES = 300
 
@@ -108,13 +130,30 @@ def imports(code: str) -> set[str]:
     return names
 
 
-def needed(project: Path) -> tuple[list[str], list[str]]:
-    """The packages to install, and imports that are in no list."""
+def drivers(codes: list[str], names: set[str], settings: Iterable[str]) -> set[str]:
+    """What the database addresses in the code and the settings need to be used."""
+    found = {USUAL_DRIVER[name] for code in codes for name in DJANGO_DRIVER.findall(code)}
+    if any(name.split(".")[0] in {"sqlalchemy", "flask_sqlalchemy", "sqlmodel"} for name in names):
+        for text in (*codes, *settings):
+            for kind, driver in URL_DRIVER.findall(text):
+                own_name = {"mysqlconnector": "mysql.connector", "mysqldb": "MySQLdb"}
+                found.add(own_name.get(driver, driver))
+                if not driver:
+                    found.add(USUAL_DRIVER.get(kind, ""))
+    if "pymysql" in names:  # pymysql.install_as_MySQLdb() takes its place
+        found.discard("MySQLdb")
+    return found & KNOWN.keys()
+
+
+def needed(project: Path, settings: Iterable[str] = ()) -> tuple[list[str], list[str]]:
+    """The packages to install, and imports that are in no list. `settings` are its values."""
     files = python_files(project)
     own = {file.stem for file in files} | {file.parent.name for file in files}
     packages, unknown = set(), set()
-    for file in files:
-        code = read_text(file)
+    codes = [read_text(file) for file in files]
+    every = set().union(*map(imports, codes))
+    packages |= {KNOWN[name] for name in drivers(codes, every, settings)}
+    for file, code in zip(files, codes):
         names = imports(code)
         if file.name == "settings.py":  # Django names its apps in plain text
             names |= {name for name in KNOWN if re.search(rf"""["']{re.escape(name)}["'.]""", code)}

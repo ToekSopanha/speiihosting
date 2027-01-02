@@ -10,6 +10,7 @@ import time
 from . import blocks
 from .cloudflare import QuickTunnel
 from .config import SpeiiError
+from .databases import DatabaseMonitor
 from .doctor import find_binary
 from .health import HealthMonitor
 from .isolation import adapter, refuse_root
@@ -82,6 +83,7 @@ def run(store: Store) -> None:
         logger = logger_for(store.home / "logs/speii-daemon.log", "%(asctime)s %(message)s")
         workers: dict[str, Worker] = {}
         monitor = HealthMonitor()
+        databases = DatabaseMonitor()
         reporter = Reporter()
         last_write = 0.0
         last_transition = None
@@ -329,6 +331,7 @@ def run(store: Store) -> None:
                     health_states = monitor.poll(
                         {k: v for k, v in services.items() if k not in quarantined}, workers
                     )
+                    database_states = databases.poll(store, services, workers)
                     for service in services.values():
                         if service.name in quarantined:
                             state = {
@@ -358,6 +361,7 @@ def run(store: Store) -> None:
                             service.name,
                             {"status": "starting" if service.health else "not_configured"},
                         )
+                        state |= database_states.get(service.name, {})
                         state["isolation"] = service.isolation
                         state["blocked"] = banned or service.name in blocked
                         states[service.name] = state
@@ -383,6 +387,7 @@ def run(store: Store) -> None:
                                 state.get("ready"),
                                 state.get("problem"),
                                 state.get("blocked"),
+                                state.get("databases"),
                             )
                             for name, state in {**states, **payload["infrastructure"]}.items()
                         ]
@@ -424,6 +429,7 @@ def run(store: Store) -> None:
                 idle(store, workers, stopping_now=lambda: stopping)
         finally:
             monitor.close()
+            databases.close()
             reporter.close()
             for worker in workers.values():
                 worker.stop()

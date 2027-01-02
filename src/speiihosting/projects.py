@@ -406,7 +406,7 @@ def prepare(service: Service, candidate: Path, site: Path, log: Path, install: b
     )
     listed = requirements.exists() or pyproject.exists()
     if python_project and install and not listed and not service.strict_dependencies:
-        found, unknown = packages.needed(candidate)
+        found, unknown = packages.needed(candidate, build_env.values())
         extras = [*found, *(name for name in extras if name not in found)]
         if found or unknown:
             from .process import note

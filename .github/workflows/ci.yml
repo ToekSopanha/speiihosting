@@ -43,6 +43,23 @@ jobs:
         run: uv run --locked ruff check src tests
       - name: Format check
         run: uv run --locked ruff format --check src tests
+      # Like a student's computer: the database is already there, and the app only uses it.
+      - name: Start MySQL and PostgreSQL (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl start mysql postgresql
+          mysql -h 127.0.0.1 -u root -proot -e "create database speii; create user 'speii'@'%' identified with caching_sha2_password by 'speii'; grant all on speii.* to 'speii'@'%'"
+          sudo -u postgres psql -c "create user speii password 'speii'" -c "create database speii owner speii"
+          echo "SPEII_TEST_MYSQL=mysql+pymysql://speii:speii@127.0.0.1/speii" >> "$GITHUB_ENV"
+          echo "SPEII_TEST_POSTGRES=postgresql://speii:speii@localhost/speii" >> "$GITHUB_ENV"
+      - name: Start PostgreSQL (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          $env:PGPASSWORD = 'root'
+          & "$env:PGBIN\psql" -U postgres -c "create database speii"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SPEII_TEST_POSTGRES=postgresql://postgres:root@localhost/speii" >> $env:GITHUB_ENV
       - name: Python tests
         run: uv run --locked python -m pytest -q
       - name: Build control panel

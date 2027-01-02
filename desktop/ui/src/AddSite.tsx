@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, pickFolder, type Kind, type Project, type State, type Visibility } from "./api";
+import { DatabaseCheck } from "./Databases";
 import { DataFolder } from "./DataFolder";
 import { PairOptions, PairSummary } from "./PairReview";
 import { Notice, useAction } from "./parts";
@@ -230,6 +231,14 @@ export function ReviewProject(props: {
             ))}
           </div>
         </fieldset>
+      )}
+
+      {(pair || (draft.type && draft.type !== "frontend")) && (
+        <DatabaseCheck
+          {...(pair?.api ?? project)}
+          busy={busy}
+          onCheck={() => void run(async () => set({ project: await api.inspect(project.path) }))}
+        />
       )}
 
       {web && (

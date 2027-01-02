@@ -32,7 +32,7 @@ The **code of your computer** is a code made from the ID number that Windows or 
 
 For a Telegram bot, the address is its public @name. The app finds it with your bot token, and the token stays on your computer.
 
-**Never sent:** your files, passwords, secret settings, your computer's name, and sites set to **Only this computer**.
+**Never sent:** your files, passwords, secret settings, anything about your databases, your computer's name, and sites set to **Only this computer**.
 
 Nothing is sent before you press **Continue**. On the command line, the same line is shown before your first project starts. If you do not want this, close the window and uninstall the app. [See the code](src/speiihosting/reporting.py).
 

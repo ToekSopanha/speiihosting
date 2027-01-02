@@ -11,6 +11,18 @@ export interface Route {
 /** What became of the question about a block: still waiting, or the answer was no. */
 export type Review = "open" | "kept" | null;
 
+/** The user's own database that a project uses. */
+export interface Database {
+  kind: string;
+  name: string;
+  local: boolean;
+  port: number;
+  state: "connected" | "running" | "off" | "online" | "unknown";
+  /** False when only the packages in the code say so. */
+  sure: boolean;
+  help: string;
+}
+
 export interface Service {
   name: string;
   type: Kind;
@@ -44,6 +56,8 @@ export interface Service {
   /** Why there is no free address yet, and the seconds until it is asked for again. */
   address_problem: string | null;
   address_retry_in: number;
+  databases: Database[];
+  database_advice: string[];
 }
 
 export interface Job {
@@ -108,6 +122,8 @@ export interface Project {
   port: number;
   env_example: boolean;
   has_env: boolean;
+  databases: Database[];
+  advice: string[];
   pair: Pair | null;
 }
 

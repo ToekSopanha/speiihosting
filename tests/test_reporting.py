@@ -16,7 +16,7 @@ import psutil
 import pytest
 from typer.testing import CliRunner
 
-from speiihosting import blocks, bots, cli, machine, reporting
+from speiihosting import blocks, bots, cli, databases, machine, reporting
 from speiihosting.cloudflare import QuickTunnel
 from speiihosting.config import Service, SpeiiError
 from speiihosting.manager import Manager
@@ -180,6 +180,26 @@ def test_a_report_says_what_happened_and_skips_short_interruptions(store, tmp_pa
     assert tick() == "removed"
     tick()
     assert len(sent) == 5
+
+
+def test_nothing_about_databases_is_sent(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(reporting, "DEFAULT_REPORT_URL", "https://relay.example.com/report")
+    sent = []
+    monkeypatch.setattr(reporting.Reporter, "send", staticmethod(lambda u, r: sent.append(r) or {}))
+    services, payload = sample(tmp_path)
+    reporter = reporting.Reporter(pool=Immediate())
+    reporter.tick(store, services, payload)
+    # What the supervisor knows about a database stays here, and a change in it is no news.
+    database = databases.show(databases.Database("MySQL", "sql.example.net", 3307, "grades"), "off")
+    payload["services"]["shop"] |= {"databases": [database], "advice": ["reads DATABASE_URL"]}
+    reporter.tick(store, services, payload)
+    assert len(sent) == 1
+    reporter.last_sent -= reporting.HEARTBEAT_SECONDS + 1
+    reporter.tick(store, services, payload)
+    text = json.dumps(sent)
+    assert len(sent) == 2 and "shop" in text
+    for private in ("MySQL", "grades", "3307", "sql.example.net", "DATABASE", "database"):
+        assert private not in text
 
 
 def test_the_computer_is_described_by_its_make_and_model():

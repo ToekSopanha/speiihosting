@@ -165,6 +165,7 @@ details[open] .field { margin-top: 14px; }
 dl { display: grid; grid-template-columns: 170px minmax(0, 1fr); }
 dt, dd { padding: 9px 0; border-top: 1px solid var(--line); }
 dt { color: var(--soft); }
+.database { display: inline-flex; align-items: center; gap: 8px; }
 dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .check { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .check input { margin-top: 3px; }

@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import pairs
+from . import databases, pairs
 from .config import Service, SpeiiError
 from .packages import read_text
 from .projects import (
@@ -80,7 +80,7 @@ def explain(source: Path) -> dict:
     return details
 
 
-def explain_one(source: Path) -> dict:
+def explain_one(source: Path, settings: dict[str, str] | None = None) -> dict:
     source = source.expanduser()
     if not source.is_dir():
         raise SpeiiError("That folder does not exist. Choose the folder that holds your project.")
@@ -133,4 +133,10 @@ def explain_one(source: Path) -> dict:
         or (3000 if node else 8000),
         "env_example": (source / ".env.example").is_file(),
         "has_env": (source / ".env").is_file(),
+        # A website's pages cannot reach a database by themselves.
+        **(
+            databases.look(source, settings)
+            if kind in ("dynamic", "backend", "bot")
+            else {"databases": [], "advice": []}
+        ),
     }

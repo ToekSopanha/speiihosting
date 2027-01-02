@@ -13,6 +13,7 @@ from pathlib import Path
 from .config import Service, SpeiiError
 from .packages import read_text
 from .projects import EXCLUDED, OUTPUTS, manifest, project_name
+from .security import app_values
 
 WEBSITE_NAMES = {"frontend", "front", "client", "web", "website", "webapp", "ui", "www"}
 API_NAMES = {"backend", "back", "server", "api", "service"}
@@ -153,7 +154,9 @@ def describe(source: Path, explain) -> dict | None:
         return None
     website, api = found
     path = prefix(website)
-    site_details, api_details = explain(website), explain(api)
+    shared = (source / ".env").is_file() and not (api / ".env").is_file()
+    settings = app_values(source / ".env") if shared else None
+    site_details, api_details = explain(website), explain(api, settings)
     return {
         "name": project_name(source, None) if website != source else site_details["name"],
         "website": {**site_details, "folder": label(source, website)},
@@ -164,7 +167,7 @@ def describe(source: Path, explain) -> dict | None:
         },
         "prefix": path,
         "keep_prefix": path == "/api" and keeps_prefix(api, website),
-        "has_env": (source / ".env").is_file() and not (api / ".env").is_file(),
+        "has_env": shared,
     }
 
 
